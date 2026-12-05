@@ -3,8 +3,8 @@
    le funzioni del motore e si disegnano i risultati. */
 (function () {
   'use strict';
-  var VERSIONE = '1.15.2';
-  var M = window.Motore, Sim = window.Simulatore, Imp = window.Importa, Arch = window.Archivio, X = window.Xbrl;
+  var VERSIONE = '1.16.0';
+  var M = window.Motore, Sim = window.Simulatore, Imp = window.Importa, Arch = window.Archivio, X = window.Xbrl, Pdf = window.PdfBilancio;
   var $ = function (s) { return document.querySelector(s); };
 
   var SCHEDE = [['cruscotto', 'Cruscotto'], ['bilancio', 'Bilancio'], ['indici', 'Indici'], ['diagnosi', 'Diagnosi'], ['budget', 'Budget'], ['scenari', 'Scenari'], ['collaudo', 'Simulazione'], ['impostazioni', 'Impostazioni']];
@@ -294,6 +294,8 @@
   function bilImporta() {
     var h = '<div class="carta"><h3 style="margin-top:0">Importa il bilancio XBRL</h3><p class="muto">Il file .xbrl depositato al Registro delle Imprese, anche nella versione firmata .p7m. Si leggono i prospetti di tutti gli anni presenti (di solito l\'esercizio e il precedente) e ogni voce viene controllata con i totali ufficiali del bilancio.</p>' +
       (scrivibile() ? '<label class="b p" style="cursor:pointer">Scegli file XBRL<input type="file" data-c="file" hidden></label>' : '') + '</div>';
+    h += '<div class="carta"><h3 style="margin-top:0">Importa da PDF</h3><p class="muto">Bilancio in PDF con testo selezionabile (non una scansione). Ogni pagina da leggere deve avere in alto la riga con gli anni (es. 2024 2023): le pagine senza e le celle con più numeri possibili restano vuote, e te lo diciamo. Le righe non riconosciute non vengono indovinate: le assegni tu nell\'anteprima. I controlli (attivo = passivo, somma dell\'attivo riconosciuto, risultato operativo del conto economico) sono fatti alla lettura e non coprono passivo e patrimonio netto: confronta sempre i numeri con il PDF prima di confermare. Il lettore PDF si carica solo quando serve.</p>' +
+      (scrivibile() ? '<div class="riga"><label class="b p" style="cursor:pointer">Scegli file PDF<input type="file" accept=".pdf,application/pdf" data-c="file" hidden></label></div>' : '') + '</div>';
     h += '<div class="carta"><h3 style="margin-top:0">Importa da Excel o CSV</h3><p class="muto">Una riga per voce, una colonna per anno. Scarica il modello, compilalo e ricaricalo. Le righe non riconosciute non vengono scartate né indovinate: le assegni tu.</p>' +
       '<div class="riga"><button class="b p s" data-a="modello">Scarica il modello</button>' + (scrivibile() ? '<label class="b p" style="cursor:pointer">Scegli file<input type="file" accept=".csv,.txt,.xlsx,.xls" data-c="file" hidden></label>' : '') + '</div></div>';
     var im = stato.importazione;
@@ -320,16 +322,16 @@
         im.righe.forEach(function (r, i) {
           var dett = im.anni.map(function (a) { return r.valori[a] === undefined ? '' : a + ': ' + nf0.format(r.valori[a]); }).filter(Boolean).join(' · ');
           if (im.tipo === 'xbrl') {
-            h += '<div class="voce" style="grid-template-columns:1fr"><div><b>' + esc(r.etichetta) + '</b> ' + (r.zero ? '<span class="tag">assente nel file = 0</span>' : '') + '<br><span class="muto">' + dett + '</span>' +
+            h += '<div class="voce" style="grid-template-columns:minmax(0,1fr)"><div><b>' + esc(r.etichetta) + '</b> ' + (r.zero ? '<span class="tag">assente nel file = 0</span>' : '') + '<br><span class="muto">' + dett + '</span>' +
               (r.elementi && r.elementi.length ? '<br><span class="muto" style="font-size:12px;word-break:break-all">' + esc(r.elementi.join(' + ')) + '</span>' : '') + (r.nota ? '<br><span class="muto">' + esc(r.nota) + '</span>' : '') + '</div></div>';
-          } else h += '<div class="voce" style="grid-template-columns:1fr"><div><b>' + esc(r.etichetta) + '</b> <span class="muto">' + dett + '</span></div><select data-c="assegna" data-i="' + i + '">' + opz(r.voce) + '</select></div>';
+          } else h += '<div class="voce" style="grid-template-columns:minmax(0,1fr)"><div><b>' + esc(r.etichetta) + '</b> <span class="muto">' + dett + '</span></div><select data-c="assegna" data-i="' + i + '" style="max-width:100%">' + opz(r.voce) + '</select></div>';
         });
         h += '<div class="riga" style="margin-top:12px"><button class="b" data-a="confermaImport">Importa</button><button class="b s" data-a="annullaImport">Annulla</button></div>';
       }
       h += '</div>';
     }
     h += '<div class="carta"><h3 style="margin-top:0">Esporta</h3><div class="riga"><button class="b p s" data-a="esportaCsv">Bilanci in CSV</button><button class="b p s" data-a="esportaJson">Azienda completa (JSON)</button></div><p class="muto">Il file JSON contiene tutto (dati, storico, budget, scenari) e si può reimportare da Impostazioni: serve per copie di sicurezza e per spostare un\'azienda da un archivio all\'altro.</p></div>';
-    h += '<div class="carta"><h3 style="margin-top:0">Altri formati</h3><p class="muto">PDF con riconoscimento del testo e bilancio di verifica dal gestionale sono previsti ma non ancora attivi.</p></div>';
+    h += '<div class="carta"><h3 style="margin-top:0">Altri formati</h3><p class="muto">Le scansioni PDF (riconoscimento OCR) e il bilancio di verifica dal gestionale sono previsti ma non ancora attivi.</p></div>';
     return h;
   }
   function bilStorico() {
@@ -619,15 +621,33 @@
     }
     return file.text().then(function (t) { return Imp.csv(t); });
   }
-  // bilancio da file: XBRL oppure tabella CSV/Excel (stessa lettura usata dai moduli)
+  // PDF con testo: pdf.js (in vendor/, caricato solo quando serve) estrae i frammenti, pdfbil.js li ricompone in tabella
+  var pdfjsPronto = null;
+  function pdfjs() {
+    if (!pdfjsPronto) pdfjsPronto = import('./vendor/pdfjs/pdf.min.mjs').then(function (lib) {
+      lib.GlobalWorkerOptions.workerSrc = new URL('vendor/pdfjs/pdf.worker.min.mjs', document.baseURI).href;
+      return lib;
+    }).catch(function () { pdfjsPronto = null; throw new Error('Lettore PDF non disponibile: al primo uso va scaricato (serve la connessione) e l\'app va aperta da un indirizzo web, non da file locale. In alternativa usa XBRL, Excel o CSV.'); });
+    return pdfjsPronto;
+  }
+  var MAX_PDF = 40 * 1024 * 1024;
+  function pdfDa(file) {
+    if (file.size > MAX_PDF) return Promise.reject(new Error('Il PDF supera i 40 MB: un bilancio è molto più leggero, controlla di aver scelto il file giusto.'));
+    return Promise.all([pdfjs(), file.arrayBuffer()]).then(function (x) { return Pdf.leggi(x[0], new Uint8Array(x[1])); }).then(function (r) { r.nome = file.name; return r; });
+  }
+  // bilancio da file: XBRL, PDF con testo oppure tabella CSV/Excel (stessa lettura usata dai moduli)
   function leggiFile(file) {
-    // sul telefono un XBRL può arrivare come .bin: tutto ciò che non è una tabella si legge come XBRL (il contenuto è comunque controllato)
-    var xbrl = !/\.(csv|txt|xlsx?)$/i.test(file.name);
-    var lettura = xbrl ? xbrlDa(file) : tabellaDa(file).then(function (matrice) { var r = Imp.interpreta(matrice); r.nome = file.name; return r; });
-    lettura.then(function (r) {
-      stato.importazione = r; disegna();
-      var e = xbrl && document.getElementById('anteprima'); if (e) e.scrollIntoView();
-    }).catch(function (e) { toast((xbrl ? 'XBRL non letto: ' : '') + e.message); });
+    // sul telefono un XBRL o un PDF può arrivare senza estensione (.bin): i primi byte decidono; tutto ciò che non è una tabella né un PDF si legge come XBRL (il contenuto è comunque controllato)
+    var tabella = /\.(csv|txt|xlsx?)$/i.test(file.name);
+    var ePdf = /\.pdf$/i.test(file.name) ? Promise.resolve(true) : tabella ? Promise.resolve(false) : file.slice(0, 5).text().then(function (t) { return t === '%PDF-'; }).catch(function () { return false; });
+    ePdf.then(function (pdf) {
+      var xbrl = !pdf && !tabella;
+      var lettura = xbrl ? xbrlDa(file) : pdf ? pdfDa(file) : tabellaDa(file).then(function (matrice) { var r = Imp.interpreta(matrice); r.nome = file.name; return r; });
+      return lettura.then(function (r) {
+        stato.importazione = r; disegna();
+        var e = (xbrl || pdf) && document.getElementById('anteprima'); if (e) e.scrollIntoView();
+      }).catch(function (e) { toast((xbrl ? 'XBRL non letto: ' : pdf ? 'PDF non letto: ' : '') + e.message); });
+    });
   }
 
   var AZIONI = {

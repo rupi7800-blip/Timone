@@ -58,7 +58,7 @@ Regole applicate ovunque: nessun dato inventato, i vuoti non valgono zero, le st
 | `dati.js` | archivio: dispositivo, Supabase cloud, server aziendale |
 | `supabase-setup.sql` | schema del database con isolamento per azienda |
 | `sw.js`, `manifest.json`, `icona.svg`, `versione.json` | installazione e aggiornamenti |
-| `test.js`, `test-xbrl.js`, `test-commesse.js`, `test-magazzino.js`, `test-personale.js` | test automatici, uno per file: `node test.js` ecc. |
+| `test.js`, `test-xbrl.js`, `test-pdf.js`, `test-commesse.js`, `test-magazzino.js`, `test-personale.js` | test automatici, uno per file: `node test.js` ecc. |
 
 ## Pubblicazione
 
