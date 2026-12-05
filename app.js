@@ -3,7 +3,7 @@
    le funzioni del motore e si disegnano i risultati. */
 (function () {
   'use strict';
-  var VERSIONE = '1.16.0';
+  var VERSIONE = '1.17.0';
   var M = window.Motore, Sim = window.Simulatore, Imp = window.Importa, Arch = window.Archivio, X = window.Xbrl, Pdf = window.PdfBilancio;
   var $ = function (s) { return document.querySelector(s); };
 
@@ -294,7 +294,7 @@
   function bilImporta() {
     var h = '<div class="carta"><h3 style="margin-top:0">Importa il bilancio XBRL</h3><p class="muto">Il file .xbrl depositato al Registro delle Imprese, anche nella versione firmata .p7m. Si leggono i prospetti di tutti gli anni presenti (di solito l\'esercizio e il precedente) e ogni voce viene controllata con i totali ufficiali del bilancio.</p>' +
       (scrivibile() ? '<label class="b p" style="cursor:pointer">Scegli file XBRL<input type="file" data-c="file" hidden></label>' : '') + '</div>';
-    h += '<div class="carta"><h3 style="margin-top:0">Importa da PDF</h3><p class="muto">Bilancio in PDF con testo selezionabile (non una scansione). Ogni pagina da leggere deve avere in alto la riga con gli anni (es. 2024 2023): le pagine senza e le celle con più numeri possibili restano vuote, e te lo diciamo. Le righe non riconosciute non vengono indovinate: le assegni tu nell\'anteprima. I controlli (attivo = passivo, somma dell\'attivo riconosciuto, risultato operativo del conto economico) sono fatti alla lettura e non coprono passivo e patrimonio netto: confronta sempre i numeri con il PDF prima di confermare. Il lettore PDF si carica solo quando serve.</p>' +
+    h += '<div class="carta"><h3 style="margin-top:0">Importa da PDF</h3><p class="muto">Bilancio in PDF con testo selezionabile; le scansioni si leggono con l\'OCR (più lento e meno affidabile). Ogni pagina da leggere deve avere in alto la riga con gli anni (es. 2024 2023): le pagine senza e le celle con più numeri possibili restano vuote, e te lo diciamo. Le righe non riconosciute non vengono indovinate: le assegni tu nell\'anteprima. I controlli (attivo = passivo, somma dell\'attivo riconosciuto, risultato operativo del conto economico) sono fatti alla lettura e non coprono passivo e patrimonio netto: confronta sempre i numeri con il PDF prima di confermare. Il lettore PDF si carica solo quando serve.</p>' +
       (scrivibile() ? '<div class="riga"><label class="b p" style="cursor:pointer">Scegli file PDF<input type="file" accept=".pdf,application/pdf" data-c="file" hidden></label></div>' : '') + '</div>';
     h += '<div class="carta"><h3 style="margin-top:0">Importa da Excel o CSV</h3><p class="muto">Una riga per voce, una colonna per anno. Scarica il modello, compilalo e ricaricalo. Le righe non riconosciute non vengono scartate né indovinate: le assegni tu.</p>' +
       '<div class="riga"><button class="b p s" data-a="modello">Scarica il modello</button>' + (scrivibile() ? '<label class="b p" style="cursor:pointer">Scegli file<input type="file" accept=".csv,.txt,.xlsx,.xls" data-c="file" hidden></label>' : '') + '</div></div>';
@@ -331,7 +331,7 @@
       h += '</div>';
     }
     h += '<div class="carta"><h3 style="margin-top:0">Esporta</h3><div class="riga"><button class="b p s" data-a="esportaCsv">Bilanci in CSV</button><button class="b p s" data-a="esportaJson">Azienda completa (JSON)</button></div><p class="muto">Il file JSON contiene tutto (dati, storico, budget, scenari) e si può reimportare da Impostazioni: serve per copie di sicurezza e per spostare un\'azienda da un archivio all\'altro.</p></div>';
-    h += '<div class="carta"><h3 style="margin-top:0">Altri formati</h3><p class="muto">Le scansioni PDF (riconoscimento OCR) e il bilancio di verifica dal gestionale sono previsti ma non ancora attivi.</p></div>';
+    h += '<div class="carta"><h3 style="margin-top:0">Altri formati</h3><p class="muto">Il bilancio di verifica dal gestionale è previsto ma non ancora attivo.</p></div>';
     return h;
   }
   function bilStorico() {
@@ -633,7 +633,35 @@
   var MAX_PDF = 40 * 1024 * 1024;
   function pdfDa(file) {
     if (file.size > MAX_PDF) return Promise.reject(new Error('Il PDF supera i 40 MB: un bilancio è molto più leggero, controlla di aver scelto il file giusto.'));
-    return Promise.all([pdfjs(), file.arrayBuffer()]).then(function (x) { return Pdf.leggi(x[0], new Uint8Array(x[1])); }).then(function (r) { r.nome = file.name; return r; });
+    return Promise.all([pdfjs(), file.arrayBuffer()]).then(function (x) {
+      var byte = new Uint8Array(x[1]);
+      return Pdf.leggi(x[0], byte.slice()).catch(function (e) {
+        if (!e || !e.scansione) throw e;
+        var n = Math.min(e.pagine, Pdf.MAX_PAGINE_OCR);
+        return conferma('Il PDF è una scansione (senza testo). Posso leggerlo con il riconoscimento OCR: al primo uso scarica circa 10 MB, poi lavora sul tuo dispositivo e impiega alcuni secondi a pagina (' + n + ' pagine da leggere). Le cifre possono essere sbagliate: vanno confrontate col PDF.', 'Leggi con OCR').then(function (si) {
+          if (!si) throw new Error('Scansione non letta: senza OCR serve il PDF con testo, oppure XBRL, Excel o CSV.');
+          return Promise.all([ocrPronto(), x[0]]).then(function (y) {
+            var chiudiOcr = function () { try { y[0].terminate(); } catch (er) { /* già chiuso */ } };
+            return Pdf.leggi(y[1], byte.slice(), {
+              avanzamento: function (i, tot) { toast('OCR pagina ' + i + ' di ' + tot + '…'); },
+              riconosci: function (cv) { return y[0].recognize(cv).then(function (r) { var out = []; (r.data.lines || []).forEach(function (l, li) { (l.words || []).forEach(function (w) { out.push({ text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1, conf: w.confidence, riga: li }); }); }); return out; }); }
+            }).then(function (r) { chiudiOcr(); return r; }, function (er) { chiudiOcr(); throw er; });
+          });
+        });
+      });
+    }).then(function (r) { r.nome = file.name; return r; });
+  }
+  // OCR (tesseract.js in vendor/ocr/, caricato solo quando serve): lavora sul dispositivo, non invia nulla
+  var ocrScript = null;
+  function ocrPronto() {
+    if (!ocrScript) ocrScript = new Promise(function (ok, no) {
+      if (window.Tesseract) return ok();
+      var s = document.createElement('script'); s.src = 'vendor/ocr/tesseract.min.js'; s.onload = ok; s.onerror = no; document.head.appendChild(s);
+    }).catch(function () { ocrScript = null; throw new Error('OCR non disponibile: al primo uso va scaricato (serve la connessione) e l\'app va aperta da un indirizzo web.'); });
+    return ocrScript.then(function () {
+      var base = new URL('vendor/ocr/', document.baseURI).href.replace(/\/$/, '');
+      return window.Tesseract.createWorker('ita', 1, { workerPath: base + '/worker.min.js', corePath: base, langPath: base, workerBlobURL: false, gzip: true });
+    });
   }
   // bilancio da file: XBRL, PDF con testo oppure tabella CSV/Excel (stessa lettura usata dai moduli)
   function leggiFile(file) {
