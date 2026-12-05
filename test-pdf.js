@@ -176,12 +176,21 @@ function voce(r, id) { return r.righe.filter(function (x) { return x.voce === id
   // T2: totale di un blocco padre sotto un sottoblocco senza Totale → non torna con le righe sotto il titolo, resta senza voce
   var t2a = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, [titolo(700, '10) Ammortamenti e svalutazioni')], riga(685, 'a) ammortamento immateriali', '100', '110'), riga(670, 'b) ammortamento materiali', '120', '130'),
     riga(655, '11) Variazione rimanenze', '50', '60'), riga(640, 'Totale', '999', '888')]))]);
-  vero(!voce(t2a, 'ammortamenti') && t2a.avvisi.some(function (a) { return /non coincid/.test(a); }), 'T2: un Totale che non torna con la somma del blocco non è associato e lo dice');
+  vero(!voce(t2a, 'ammortamenti'), 'T2: un Totale dopo una riga numerata dello stesso livello non è associato');
+  var t2f = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, [titolo(700, '10) Ammortamenti e svalutazioni')], riga(685, 'a) ammortamento immateriali', '100', '110'), riga(670, 'b) ammortamento materiali', '120', '130'), riga(655, 'Totale', '999', '888')]))]);
+  vero(!voce(t2f, 'ammortamenti') && t2f.avvisi.some(function (a) { return /non coincid/.test(a); }), 'T2: un Totale che non torna con la somma del blocco non è associato e lo dice');
   var t2b = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, [titolo(700, '10) Ammortamenti e svalutazioni')], riga(685, 'a) ammortamento immateriali', '100', '110'), riga(670, 'b) ammortamento materiali', '120', '130'), riga(655, 'Totale', '220', '240')]))]);
   vero(voce(t2b, 'ammortamenti') && voce(t2b, 'ammortamenti').valori[2024] === 220, 'T2: lo stesso Totale quando torna è associato ad ammortamenti');
   var t2c = leggiEl([el(unisci([[titolo(760, 'STATO PATRIMONIALE ATTIVO')], testata, [titolo(700, 'II - Materiali')], riga(685, 'Terreni lordo', '300', '290'), riga(670, 'Fondo ammortamento', '-100', '-90'), riga(655, 'Terreni netti', '200', '200'),
     riga(640, 'Totale', '200', '200')]))]);
   vero(voce(t2c, 'imm_materiali') && voce(t2c, 'imm_materiali').valori[2024] === 200, 'il Totale somma dei soli netti (blocco con lordo e fondo) torna come sottoinsieme');
+  // T2 bis: titolo = primo figlio stampato; il totale del padre (somma di tutto) non diventa la voce del titolo
+  var t2d = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, [titolo(700, '10) Ammortamenti e svalutazioni')], riga(685, 'a) ammortamento immateriali', '100', '110'), riga(670, 'b) ammortamento materiali', '120', '130'),
+    riga(655, '11) Variazione rimanenze', '50', '60'), riga(640, 'Totale', '270', '300')]))]);
+  vero(!voce(t2d, 'ammortamenti'), 'T2: un riga numerata dello stesso livello chiude il blocco: il Totale del padre non va su ammortamenti');
+  var t2e = leggiEl([el(unisci([[titolo(760, 'PASSIVO')], testata, [titolo(700, '7) Debiti verso fornitori')], riga(685, 'esigibili entro', '400', '410'), riga(670, '12) Debiti tributari', '50', '60'), riga(655, '14) Altri debiti', '30', '40'),
+    riga(640, 'Totale', '480', '510')]))]);
+  vero(!voce(t2e, 'debiti_fornitori'), 'T2: caso debiti verso fornitori come primo figlio: il Totale del padre non è associato');
   // D1: una voce che compare due volte con valori diversi non viene associata a nessuna riga
   var d1 = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, riga(700, 'Per servizi', '400', '380'), riga(680, 'Per servizi', '9.999', '8.888')]))]);
   vero(!voce(d1, 'servizi') && d1.livelli.some(function (l, i) { return l === 'rosso' && /compare 2 volte con valori diversi/.test(d1.avvisi[i]); }), 'D1: voce doppia con valori diversi: nessuna associata e avviso rosso');

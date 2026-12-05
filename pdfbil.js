@@ -52,6 +52,15 @@
     var m = RE_DATA.exec(t); return m ? Number(m[1]) : null;
   }
   function enumeratore(t) { return /^([A-Za-z0-9]{1,4}\.)*[A-Za-z0-9]{1,4}\)$/.test(t) || /^\d{1,2}\.$/.test(t); }
+  /* Livello del numeratore iniziale di una riga: 0 lettera maiuscola "A)", 1 romano "I -", 2 numero "7)", 3 sottovoce "a)"; null se manca */
+  function livelloNum(parole) {
+    var t = parole.length ? parole[0].t : '';
+    if (/^[A-Z]\)$/.test(t)) return 0;
+    if (/^[IVX]{1,5}$/.test(t) && parole.length > 1) return 1;
+    if (/^\d+(-[a-z]+)?\)$/.test(t)) return 2;
+    if (/^[a-z]\)$/.test(t)) return 3;
+    return null;
+  }
   function eNumero(t) { return /\d/.test(t) && !enumeratore(t) && Imp.numero(t) !== null; }
 
   /* Ricompone i numeri spezzati dal PDF: "( 1.500 )" → "(1.500)", "- 1.500" → "-1.500", "1 840 000" → "1840000".
@@ -201,7 +210,7 @@
   /* frammenti {s, x, y, w, p} → risultato dell'anteprima (stesso formato di Importa.interpreta, con tipo 'pdf') */
   function interpreta(elementi) {
     var righe = righeDa(elementi || []), colonne = null, pagCorrente = null, anniOrdine = [], dati = [], totali = {};
-    var ambigue = [], scartate = {}, nonAllineate = [], fuoriSezione = 0, fuoriContesto = [], sezione = null, ultimoTitolo = '', chiusa = false, bloccoRighe = [], totaliRifiutati = 0, senzaEtichetta = 0, sezRighe = { att: 0, pas: 0, ce: 0 };
+    var ambigue = [], scartate = {}, nonAllineate = [], fuoriSezione = 0, fuoriContesto = [], sezione = null, ultimoTitolo = '', livelloTitolo = null, chiusa = false, bloccoRighe = [], totaliRifiutati = 0, senzaEtichetta = 0, sezRighe = { att: 0, pas: 0, ce: 0 };
     // se il documento ha titoli di prospetto, si leggono solo i prospetti dello stato patrimoniale e del conto economico:
     // relazione sulla gestione, rendiconto e note contengono tabelle con gli stessi nomi di voce ma altri significati
     righe = unisciSpezzate(righe);
@@ -227,7 +236,7 @@
       if (iPrimo < 0) {                                         // riga senza importi: titolo di un blocco ("I - Rimanenze") oppure riga a zero ("7) Debiti verso fornitori - -")
         if (colonne && parole.some(function (w, i) { return i > 0 && /^[-–—]+$/.test(w.t) && colonnaPiuVicina(w, colonne); })) { ultimoTitolo = ''; bloccoRighe = []; return; }   // trattini sotto le colonne = celle vuote: non è un titolo
         var tit = pulisciEtichetta(parole);
-        if (tit && /[A-Za-zÀ-ÿ]{2}/.test(tit) && parole.length <= 10) { ultimoTitolo = tit; bloccoRighe = []; }
+        if (tit && /[A-Za-zÀ-ÿ]{2}/.test(tit) && parole.length <= 10) { ultimoTitolo = tit; bloccoRighe = []; livelloTitolo = livelloNum(parole); }
         return;
       }
       if (iPrimo < 1) return;                                   // senza etichetta
@@ -256,6 +265,9 @@
       if (!qualche) return;
       // "Totale" da solo vale per il blocco sopra ("Totale" sotto "I - Rimanenze" = "Totale Rimanenze") solo se coincide con la somma di righe del blocco;
       // il titolo si consuma al primo "Totale": un secondo di fila non lo eredita
+      // una riga numerata dello stesso livello del titolo (o superiore) è un blocco fratello: il titolo non vale più
+      var lv = livelloNum(parole);
+      if (ultimoTitolo && lv !== null && livelloTitolo !== null && lv <= livelloTitolo) { ultimoTitolo = ''; bloccoRighe = []; }
       if (normEt(etichetta) === 'totale') {
         if (ultimoTitolo) { if (sommaTorna(bloccoRighe, valori)) etichetta = 'Totale ' + ultimoTitolo; else totaliRifiutati++; }
         ultimoTitolo = ''; bloccoRighe = [];
