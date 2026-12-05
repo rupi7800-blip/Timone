@@ -4,7 +4,7 @@ Elenco di tutto ciò che la piattaforma **non fa ancora, fa in modo approssimato
 Si aggiorna a ogni rilascio. Comando di lavoro: **«richiama i limiti»** → l'elenco viene riproposto e si sceglie quali risolvere.
 
 Stato: 🔴 aperto · 🟡 in parte risolto · 🟢 risolto (con versione).
-Ultimo aggiornamento: versione 1.15.1.
+Ultimo aggiornamento: versione 1.16.0.
 
 ## A. Verifiche mancanti (funzioni scritte ma non provate su casi reali)
 
@@ -22,7 +22,7 @@ Ultimo aggiornamento: versione 1.15.1.
 
 | N. | Limite | Cosa serve per chiuderlo | Stato |
 |---|---|---|---|
-| B1 | Bilanci in **PDF** non letti (né testo né scansione/OCR). | Lettore PDF + riconoscimento delle voci, con verifica sui totali. | 🔴 |
+| B1 | Dalla 1.16.0 i bilanci in **PDF con testo** si leggono (voci riconosciute per etichetta, controllo sui totali attivo/passivo), ma: le **scansioni** richiedono un OCR non disponibile; il riconoscimento è per etichetta esatta, quindi molte righe di dettaglio vanno assegnate a mano; le voci a cavallo di più righe e i prospetti senza una riga con gli anni non sono letti; verificato solo su PDF di prova, non su un campione di bilanci reali. | OCR per le scansioni; prova su bilanci reali di formati diversi; mappatura più ampia delle voci civilistiche (art. 2424-2425). | 🟡 |
 | B2 | **Bilancio di verifica**, mastrini e libro giornale non importabili: manca la mappatura conto → voce. | Importazione con piano dei conti e regole di mappatura salvabili. | 🔴 |
 | B3 | Le soglie della diagnosi sono regole generali, non valori di settore. Dalla 1.11.0 il modulo Confronti permette di confrontarsi con i bilanci dei concorrenti e con riferimenti di cui si indica la fonte, ma Timone non contiene dati di settore propri e la diagnosi non usa ancora i confronti per le sue soglie. | Banca dati di bilanci per codice ATECO (vedi T1); soglie della diagnosi ricavate dai confronti. | 🟡 |
 | B4 | La diagnosi non calcola costo dell'intervento, investimento necessario e tempo di recupero. Dalla 1.7.0 il modulo Investimenti calcola VAN, TIR e recupero, ma va compilato a mano: le criticità della diagnosi non generano da sole una proposta di investimento. | Collegamento criticità → investimento precompilato (vedi V1). | 🟡 |
