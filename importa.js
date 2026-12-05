@@ -18,13 +18,13 @@
   // sinonimi frequenti negli schemi di bilancio; il riconoscimento è per corrispondenza esatta dopo la normalizzazione
   var SINONIMI = {
     ricavi: ['ricavi', 'ricavi delle vendite', 'ricavi vendite e prestazioni', 'fatturato'],
-    var_rim_prodotti: ['variazione rimanenze prodotti', 'variazioni delle rimanenze di prodotti in corso di lavorazione semilavorati e finiti'],
+    var_rim_prodotti: ['variazione rimanenze prodotti', 'variazioni delle rimanenze di prodotti in corso di lavorazione semilavorati e finiti', 'variazioni delle rimanenze di prodotti in corso di lavorazione semilavorati e prodotti finiti'],
     altri_ricavi: ['altri ricavi', 'altri ricavi e proventi', 'totale altri ricavi e proventi'],
     materie: ['materie prime', 'acquisti', 'acquisti di materie', 'costi per materie prime sussidiarie di consumo e di merci', 'per materie prime sussidiarie di consumo e di merci'],
-    var_rim_materie: ['variazione rimanenze materie', 'variazioni delle rimanenze di materie prime sussidiarie di consumo e merci'],
+    var_rim_materie: ['variazione rimanenze materie', 'variazioni delle rimanenze di materie prime sussidiarie di consumo e merci', 'variazione delle rimanenze di materie prime sussidiarie di consumo e di merci', 'variazioni delle rimanenze di materie prime sussidiarie di consumo e di merci'],
     servizi: ['servizi', 'costi per servizi', 'per servizi'],
-    godimento: ['godimento beni di terzi', 'costi per godimento di beni di terzi', 'per godimento di beni di terzi'],
-    personale: ['personale', 'costi del personale', 'costi per il personale', 'totale costi per il personale'],
+    godimento: ['godimento beni di terzi', 'costi per godimento di beni di terzi', 'per godimento di beni di terzi', 'per godimento di beni e di terzi'],
+    personale: ['personale', 'costi del personale', 'costi per il personale', 'totale costi per il personale', 'totale per il personale'],
     ammortamenti: ['ammortamenti', 'ammortamenti e svalutazioni', 'totale ammortamenti e svalutazioni'],
     svalutazioni_acc: ['svalutazioni e accantonamenti', 'accantonamenti', 'accantonamenti per rischi'],
     oneri_diversi: ['oneri diversi di gestione', 'oneri diversi'],
@@ -32,9 +32,9 @@
     oneri_fin: ['oneri finanziari', 'interessi passivi', 'interessi e altri oneri finanziari'],
     rettifiche_fin: ['rettifiche di valore di attivita finanziarie', 'rettifiche di valore di attivita e passivita finanziarie'],
     imposte: ['imposte', 'imposte sul reddito', 'imposte sul reddito dell esercizio', 'imposte sul reddito dell esercizio correnti differite e anticipate'],
-    imm_immateriali: ['immobilizzazioni immateriali', 'totale immobilizzazioni immateriali'], imm_materiali: ['immobilizzazioni materiali', 'totale immobilizzazioni materiali'], imm_finanziarie: ['immobilizzazioni finanziarie', 'totale immobilizzazioni finanziarie'],
+    imm_immateriali: ['immobilizzazioni immateriali', 'totale immobilizzazioni immateriali', 'totale immateriali'], imm_materiali: ['immobilizzazioni materiali', 'totale immobilizzazioni materiali', 'totale materiali'], imm_finanziarie: ['immobilizzazioni finanziarie', 'totale immobilizzazioni finanziarie'],
     rimanenze: ['rimanenze', 'magazzino', 'totale rimanenze'],
-    crediti_clienti: ['crediti verso clienti', 'crediti clienti', 'clienti', 'verso clienti'],
+    crediti_clienti: ['crediti verso clienti', 'crediti clienti', 'clienti', 'verso clienti', 'totale verso clienti', 'totale crediti verso clienti'],
     altri_crediti: ['altri crediti'],
     attivita_fin_breve: ['attivita finanziarie non immobilizzate', 'attivita finanziarie che non costituiscono immobilizzazioni'],
     liquidita: ['disponibilita liquide', 'liquidita', 'cassa e banche', 'totale disponibilita liquide'],
@@ -45,7 +45,7 @@
     debiti_banche_breve: ['debiti verso banche entro 12 mesi', 'debiti verso banche a breve', 'banche a breve'],
     debiti_banche_lungo: ['debiti verso banche oltre 12 mesi', 'debiti verso banche a lungo', 'mutui'],
     altri_debiti_fin: ['altri debiti finanziari', 'debiti verso soci per finanziamenti'],
-    debiti_fornitori: ['debiti verso fornitori', 'fornitori', 'verso fornitori'],
+    debiti_fornitori: ['debiti verso fornitori', 'fornitori', 'verso fornitori', 'totale verso fornitori', 'totale debiti verso fornitori'],
     debiti_tributari: ['debiti tributari e previdenziali', 'debiti tributari'],
     altri_debiti: ['altri debiti'],
     ratei_passivi: ['ratei e risconti passivi'],
@@ -97,7 +97,7 @@
   }
 
   // matrice → {anni, righe:[{etichetta, voce|null, valori:{anno:numero}}], avvisi}
-  function interpreta(matrice) {
+  function interpreta(matrice, opzioni) {
     var avvisi = [];
     var iTesta = -1, colonne = [];
     for (var i = 0; i < Math.min(matrice.length, 15) && iTesta < 0; i++) {
@@ -117,6 +117,7 @@
       });
       if (!qualche) continue; // titoli di sezione
       var voce = riconosci(et);
+      if (voce && opzioni && opzioni.consenti && !opzioni.consenti(voce, k - iTesta - 1, et)) voce = null;   // chi legge il file può escludere un'associazione fuori contesto
       if (voce && visti[voce]) { avvisi.push('La voce "' + M.VOCE[voce].nome + '" compare più volte: la riga "' + et + '" va verificata.'); voce = null; }
       if (voce) visti[voce] = true;
       righe.push({ etichetta: et, voce: voce, valori: valori });

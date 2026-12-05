@@ -146,6 +146,40 @@ function voce(r, id) { return r.righe.filter(function (x) { return x.voce === id
   var r2b = leggiEl([el(unisci([stretta, [{ x: 60, y: 700, s: 'Fondi per rischi e oneri' }, tok(700, '-', XA + 22, 3), tok(700, '1.500', XA + 52, 27.5)]]))]);
   vero(voce(r2b, 'fondi_rischi') && voce(r2b, 'fondi_rischi').valori[2023] === -1500, 'R2: il meno vero di un importo resta un meno anche con colonne strette');
 
+  // ---------- casi emersi da un bilancio reale (98 pagine, sezioni, etichette a capo, "Totale" senza titolo)
+  console.log('Sezioni, etichette a capo, totali');
+  function titolo(y, s) { return { x: 60, y: y, s: s }; }
+  // sezioni: la stessa etichetta vale per lo stato patrimoniale ma non per il conto economico
+  var sez = leggiEl([el(unisci([[titolo(760, 'STATO PATRIMONIALE PASSIVO')], testata, riga(700, 'Trattamento di fine rapporto di lavoro subordinato', '6.328.315', '6.583.325')]), 0),
+    el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, riga(700, 'Trattamento di fine rapporto', '2.884.852', '2.683.739'), riga(680, 'Per servizi', '400.000', '380.000')]), 1)]);
+  vero(voce(sez, 'tfr') && voce(sez, 'tfr').valori[2024] === 6328315, 'sezioni: il TFR del passivo è la voce tfr');
+  vero(sez.righe.some(function (x) { return !x.voce && x.valori[2024] === 2884852; }), 'sezioni: il "TFR" del conto economico NON è associato alla voce tfr');
+  vero(voce(sez, 'servizi') && voce(sez, 'servizi').valori[2024] === 400000, 'sezioni: le voci del conto economico restano associate nel conto economico');
+  // un documento con titoli di prospetto non legge relazione e note
+  var relaz = leggiEl([el(unisci([[titolo(760, 'RELAZIONE SULLA GESTIONE')], testata, riga(700, 'Per servizi', '1.000', '2.000')]), 0),
+    el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, riga(700, 'Ricavi delle vendite e delle prestazioni', '9.000', '8.000')]), 1),
+    el(unisci([[titolo(760, 'NOTA INTEGRATIVA al bilancio')], [titolo(740, 'ATTIVO')], testata, riga(700, 'Per godimento di beni di terzi', '5', '6')]), 2)]);
+  vero(!voce(relaz, 'servizi') && voce(relaz, 'ricavi') && voce(relaz, 'ricavi').valori[2024] === 9000, 'sezioni: la relazione non è letta, il prospetto sì');
+  vero(!voce(relaz, 'godimento') && relaz.avvisi.some(function (a) { return /fuori dai prospetti/.test(a); }), 'sezioni: dopo la nota integrativa nemmeno un titolo "ATTIVO" riapre la lettura');
+  vero(leggiEl([el(unisci([[titolo(760, 'la nota integrativa.')], titolo(740, 'CONTO ECONOMICO'), testata, riga(700, 'Per servizi', '1.000', '2.000')]), 0)]).righe.length === 1, 'sezioni: una frase che nomina la nota integrativa non è un titolo');
+  // "Totale" da solo prende il titolo del blocco sopra
+  var tot = leggiEl([el(unisci([[titolo(760, 'STATO PATRIMONIALE ATTIVO')], testata, [titolo(700, 'I - Rimanenze')], riga(685, '1) Materie prime', '58.465.827', '53.344.229'), riga(670, 'Totale', '94.472.315', '88.082.842'),
+    [titolo(650, 'IV - Disponibilità liquide - -')], riga(635, 'Totale', '160.907.733', '185.462.427'), riga(620, 'Totale', '1', '2')]))]);
+  vero(voce(tot, 'rimanenze') && voce(tot, 'rimanenze').valori[2024] === 94472315, '"Totale" sotto "I - Rimanenze" = rimanenze');
+  vero(voce(tot, 'liquidita') && voce(tot, 'liquidita').valori[2024] === 160907733, 'i trattini di celle vuote non entrano nel titolo');
+  vero(tot.righe.filter(function (x) { return x.voce === 'liquidita'; }).length === 1 && tot.righe.some(function (x) { return !x.voce && x.etichetta === 'Totale'; }), 'un secondo "Totale" di fila non eredita lo stesso titolo');
+  // etichetta a capo con l'importo nella riga di mezzo
+  var capo = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata,
+    [{ x: 130, y: 605, s: 'Variazioni delle rimanenze di prodotti in corso di lavorazione,' }, titolo(600.6, '2)'), tok(600.6, '1.368.818', XA), tok(600.6, '3.363.431', XB), { x: 130, y: 596.1, s: 'semilavorati e prodotti finiti' }]]))]);
+  vero(voce(capo, 'var_rim_prodotti') && voce(capo, 'var_rim_prodotti').valori[2024] === 1368818 && voce(capo, 'var_rim_prodotti').valori[2023] === 3363431, 'etichetta su due righe con importo in mezzo = variazione rimanenze prodotti');
+  // controllo sul conto economico: risultato operativo ricostruito contro quello del PDF
+  var ce = function (diff) { return leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, riga(720, 'Ricavi delle vendite e delle prestazioni', '1.000', '900'), riga(700, 'Per servizi', '400', '300'),
+    riga(680, 'DIFFERENZA TRA VALORE E COSTI DELLA PRODUZIONE [A-B]', diff, '600')]))]); };
+  var cebene = ce('600');
+  vero(cebene.livelli.some(function (l, i) { return l === 'info' && /risultato operativo/.test(cebene.avvisi[i]) && /2024/.test(cebene.avvisi[i]); }), 'conto economico: il risultato operativo che torna è confermato');
+  var cemale = ce('650');
+  vero(cemale.livelli.some(function (l, i) { return l === 'rosso' && /risultato operativo ricostruito/.test(cemale.avvisi[i]) && /differenza 50/.test(cemale.avvisi[i]); }), 'conto economico: se non torna, rosso con la differenza');
+
   // segni e migliaia staccati dal PDF
   function riga1(et, v) { return unisci([testata, [{ x: 60, y: 700, s: et }].concat(v)]); }
   var neg1 = leggiEl([el(riga1('Fondi per rischi e oneri', [tok(700, '(', XA - 31, 3), tok(700, '1.500', XA - 4, 27.5), tok(700, ')', XA, 3)]))]);

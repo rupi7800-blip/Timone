@@ -14,7 +14,7 @@
   'use strict';
 
   var TOLL_RIGA = 3;            // punti di scarto in verticale per stare sulla stessa riga
-  var MAX_PAGINE = 80;
+  var MAX_PAGINE = 200;
   var MAX_FRAMMENTI = 200000;   // oltre questo il PDF non è un bilancio: si rifiuta invece di bloccare la pagina
   var GAP_SEGNO = 6;            // punti: distanza massima tra una "(" staccata e il suo numero
   var GAP_MENO = 3.5;           // punti: distanza massima tra un "-" staccato e il suo numero (circa uno spazio)
@@ -22,7 +22,8 @@
   var RE_DATA = /^\d{1,2}[\/.\-]\d{1,2}[\/.\-]((19|20)\d{2})$/;
   // parole ammesse in una riga di intestazione degli anni: se ce ne sono altre, la riga è una riga dati o un titolo
   var PAROLE_INTESTAZIONE = ['esercizio', 'esercizi', 'chiuso', 'chiusi', 'al', 'anno', 'anni', 'data', 'euro', 'eur', 'in', 'di', 'importi', 'importo',
-    'valori', 'valore', 'saldo', 'saldi', 'descrizione', 'voci', 'voce', 'nota', 'note', 'precedente', 'corrente', 'consuntivo', 'rif', 'e'];
+    'valori', 'valore', 'saldo', 'saldi', 'descrizione', 'voci', 'voce', 'nota', 'note', 'precedente', 'corrente', 'consuntivo', 'rif', 'e',
+    'attivo', 'passivo', 'patrimonio', 'netto', 'stato', 'patrimoniale', 'conto', 'economico', 'rendiconto', 'finanziario'];
 
   function normEt(s) { return String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
 
@@ -41,7 +42,7 @@
         var s = String(e.s), w = isFinite(e.w) && e.w > 0 ? e.w : s.length * 5, re = /\S+/g, m;
         while ((m = re.exec(s))) parole.push({ t: m[0], x0: e.x + w * m.index / s.length, x1: e.x + w * (m.index + m[0].length) / s.length });
       });
-      parole.p = gr.p;
+      parole.p = gr.p; parole.y = gr.y;
       return parole;
     });
   }
@@ -119,29 +120,101 @@
     return d <= soglia ? { col: best, d: d } : null;
   }
 
+  /* Riga che apre un prospetto: "STATO PATRIMONIALE", "ATTIVO 2025 2024", "PASSIVO", "CONTO ECONOMICO", "RENDICONTO FINANZIARIO", "NOTA INTEGRATIVA".
+     Restituisce 'att', 'pas', 'ce' o 'altro'. Solo righe corte, senza importi: una frase che nomina il conto economico non è un titolo. */
+  function marcatoreSezione(parole) {
+    if (!parole.length || parole.length > 10) return null;
+    var testo = [];
+    for (var i = 0; i < parole.length; i++) {
+      if (annoDi(parole[i].t) !== null) continue;
+      if (eNumero(parole[i].t)) return null;
+      testo.push(parole[i].t);
+    }
+    // un titolo comincia con la maiuscola e non finisce con la punteggiatura di una frase ("... nota integrativa.")
+    if (!/^[A-ZÀ-Ý]/.test(testo[0] || '') || /[.,;:]$/.test(testo[testo.length - 1])) return null;
+    var n = normEt(testo.join(' '));
+    if (/^(stato patrimoniale|conto economico|attivo|passivo)\b/.test(n) && /riclassificat|sintetic|gestional|\bindici\b/.test(n)) return 'altro';   // prospetti riclassificati della relazione
+    if (/^stato patrimoniale/.test(n)) return /\bpassivo\b/.test(n) ? 'pas' : 'att';
+    if (/^conto economico/.test(n)) return 'ce';
+    if (/^nota integrativa/.test(n)) return 'nota';
+    if (/^(rendiconto finanziario|relazione|indice|sommario)/.test(n)) return 'altro';
+    if (/^attivo\b/.test(n)) return 'att';
+    if (/^passivo\b/.test(n)) return 'pas';
+    return null;
+  }
+
   var TOT_ATTIVO = ['totale attivo', 'totale attivita', 'totale stato patrimoniale attivo'];
+  var TOT_EBIT = ['differenza tra valore e costi della produzione', 'differenza tra valore e costi della produzione a b', 'differenza tra valore della produzione e costi della produzione'];
   var TOT_PASSIVO = ['totale passivo', 'totale passivita', 'totale passivo e patrimonio netto', 'totale passivita e patrimonio netto',
     'totale patrimonio netto e passivo', 'totale stato patrimoniale passivo'];
+
+  /* Etichette che vanno a capo: nel PDF l'importo sta nella riga di mezzo, tra le due righe di testo
+        Variazioni delle rimanenze di prodotti in corso di lavorazione,        (senza importi)
+     2) 1.368.818   3.363.431                                                  (importi e numeratore, senza testo)
+        semilavorati e prodotti finiti                                         (senza importi)
+     La riga degli importi senza testo prende l'etichetta dalla riga sopra e, se comincia in minuscolo, dalla riga sotto. */
+  function unisciSpezzate(righe) {
+    var out = [], i, vicina = function (a, b) { return a && b && a.p === b.p && Math.abs(a.y - b.y) <= 9; };
+    var haNum = function (r) { return r.some(function (w) { return eNumero(w.t); }); };
+    for (i = 0; i < righe.length; i++) {
+      var r = righe[i], iP = -1;
+      for (var k = 0; k < r.length; k++) if (eNumero(r[k].t)) { iP = k; break; }
+      if (iP >= 0 && !/[A-Za-zÀ-ÿ]{2}/.test(pulisciEtichetta(r.slice(0, iP)))) {
+        var prec = out[out.length - 1], succ = righe[i + 1];
+        if (prec && !haNum(prec) && vicina(prec, r)) {
+          var parti = prec.slice(), usaSucc = succ && !haNum(succ) && vicina(r, succ) && /^[a-zà-ÿ]/.test(succ[0].t);
+          if (usaSucc) parti = parti.concat(succ);
+          var m = r.slice(0, iP).concat(parti, r.slice(iP));
+          m.p = r.p; m.y = r.y;
+          out.pop(); out.push(m);
+          if (usaSucc) i++;
+          continue;
+        }
+      }
+      out.push(r);
+    }
+    return out;
+  }
 
   /* frammenti {s, x, y, w, p} → risultato dell'anteprima (stesso formato di Importa.interpreta, con tipo 'pdf') */
   function interpreta(elementi) {
     var righe = righeDa(elementi || []), colonne = null, pagCorrente = null, anniOrdine = [], dati = [], totali = {};
-    var ambigue = [], scartate = {}, nonAllineate = [];
+    var ambigue = [], scartate = {}, nonAllineate = [], fuoriSezione = 0, fuoriContesto = [], sezione = null, ultimoTitolo = '', chiusa = false;
+    // se il documento ha titoli di prospetto, si leggono solo i prospetti dello stato patrimoniale e del conto economico:
+    // relazione sulla gestione, rendiconto e note contengono tabelle con gli stessi nomi di voce ma altri significati
+    righe = unisciSpezzate(righe);
+    var conSezioni = righe.some(function (g) { return !!marcatoreSezione(ricomponi(g, null)); });
+    if (conSezioni) sezione = 'altro';
     righe.forEach(function (grezza) {
       var parole = ricomponi(grezza, colonne), pag = grezza.p;
       if (pagCorrente !== null && pag !== pagCorrente) colonne = null;      // le colonne valgono solo nella pagina della loro intestazione
       pagCorrente = pag;
+      var sez = marcatoreSezione(parole);
+      if (sez === 'nota') { if (dati.length) chiusa = true; sez = 'altro'; }          // dopo la nota integrativa non ci sono più prospetti da leggere
+      if (sez && chiusa) sez = 'altro';
+      if (sez) { sezione = sez; ultimoTitolo = ''; }
       var h = intestazione(parole);
       if (h) {
         colonne = h.colonne;
         if (colonne) colonne.forEach(function (c) { if (anniOrdine.indexOf(c.anno) < 0) anniOrdine.push(c.anno); });
         return;
       }
+      if (sez) return;
       var iPrimo = -1;
       for (var i = 0; i < parole.length; i++) if (eNumero(parole[i].t)) { iPrimo = i; break; }
-      if (iPrimo < 1) return;                                   // senza etichetta o senza numeri
+      if (iPrimo < 0) {                                         // riga senza importi: può essere il titolo di un blocco ("I - Rimanenze")
+        var tit = pulisciEtichetta(parole.filter(function (w, i) { return !(/^[-–—]+$/.test(w.t) && i > 0); }));       // i trattini sono celle vuote
+        if (tit && /[A-Za-zÀ-ÿ]{2}/.test(tit) && parole.length <= 10) ultimoTitolo = tit;
+        return;
+      }
+      if (iPrimo < 1) return;                                   // senza etichetta
       var etichetta = pulisciEtichetta(parole.slice(0, iPrimo));
       if (!etichetta || !/[A-Za-zÀ-ÿ]{2}/.test(etichetta)) return;
+      if (conSezioni && sezione !== 'att' && sezione !== 'pas' && sezione !== 'ce') { fuoriSezione++; return; }
+      // l'intestazione di pagina ("Bilancio Esercizio 2025") non è una voce
+      if (parole.slice(iPrimo).filter(function (w) { return eNumero(w.t); }).length === 1 && RE_ANNO.test(parole[iPrimo].t) && /\b(esercizio|bilancio|anno)\b/.test(normEt(etichetta))) return;
+      // "Totale" da solo vale per il blocco appena sopra: "Totale" sotto "I - Rimanenze" diventa "Totale Rimanenze"
+      if (normEt(etichetta) === 'totale' && ultimoTitolo) { etichetta = 'Totale ' + ultimoTitolo; ultimoTitolo = ''; }   // un secondo "Totale" di fila non eredita lo stesso titolo
       if (!colonne) { if (anniOrdine.length) scartate[pag + 1] = (scartate[pag + 1] || 0) + 1; return; }
       var cand = {}, dubbia = false, primoBordo = Math.min.apply(null, colonne.map(function (c) { return c.x1; }));
       parole.slice(iPrimo).forEach(function (w) {
@@ -160,9 +233,9 @@
       });
       if (ambigua) ambigue.push(etichetta);
       if (!qualche) return;
-      var n = normEt(etichetta), tipo = TOT_ATTIVO.indexOf(n) >= 0 ? 'att' : TOT_PASSIVO.indexOf(n) >= 0 ? 'pas' : null;
+      var n = normEt(etichetta), tipo = TOT_ATTIVO.indexOf(n) >= 0 ? 'att' : TOT_PASSIVO.indexOf(n) >= 0 ? 'pas' : TOT_EBIT.indexOf(n) >= 0 ? 'ebit' : null;
       if (tipo) { Object.keys(valori).forEach(function (a) { totali[a] = totali[a] || {}; if (totali[a][tipo] === undefined) totali[a][tipo] = valori[a]; }); return; }
-      dati.push({ etichetta: etichetta, valori: valori });
+      dati.push({ etichetta: etichetta, valori: valori, sez: conSezioni ? sezione : null });
     });
     if (!anniOrdine.length) {
       return { tipo: 'pdf', anni: [], righe: [], avvisi: ['Non trovo nel PDF una riga con gli anni (es. "2024  2023" o "31/12/2024  31/12/2023") sopra i prospetti. Se il bilancio è una scansione serve il riconoscimento OCR; in alternativa usa XBRL, Excel o CSV.'], livelli: [''], totali: {} };
@@ -171,7 +244,12 @@
     var matrice = [[''].concat(anni)].concat(dati.map(function (d) {
       return [d.etichetta].concat(anni.map(function (a) { return d.valori[a] === undefined ? '' : d.valori[a]; }));
     }));
-    var r = Imp.interpreta(matrice);
+    var r = Imp.interpreta(matrice, { consenti: function (voceId, i, et) {
+      // una voce dello stato patrimoniale non si associa a una riga del conto economico e viceversa (es. TFR: debito nello stato patrimoniale, costo nel conto economico)
+      var d = dati[i], t = M.VOCE[voceId].tipo;
+      if (!d || !d.sez || (t !== 'att' && t !== 'pas' && t !== 'ce') || t === d.sez) return true;
+      fuoriContesto.push(et); return false;
+    } });
     r.tipo = 'pdf'; r.totali = totali; r.livelli = r.avvisi.map(function () { return ''; });
     var avv = function (testo, livello) { r.avvisi.push(testo); r.livelli.push(livello || ''); };
     var nf = function (v) { return new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0 }).format(v); };
@@ -179,6 +257,9 @@
       ambigue.slice(0, 4).join('; ') + (ambigue.length > 4 ? '; …' : '') + '). Inseriscile a mano.', 'rosso');
     if (nonAllineate.length) avv(nonAllineate.length + (nonAllineate.length === 1 ? ' riga ha' : ' righe hanno') + ' importi non allineati alle colonne degli anni o solo in parte assegnabili e ' + (nonAllineate.length === 1 ? 'è stata ignorata' : 'sono state ignorate') +
       ' (' + nonAllineate.slice(0, 4).join('; ') + (nonAllineate.length > 4 ? '; …' : '') + '): inseriscile a mano.');
+    if (fuoriContesto.length) avv(fuoriContesto.length + (fuoriContesto.length === 1 ? ' riga ha' : ' righe hanno') + ' il nome di una voce ma si trovano nel prospetto sbagliato (stato patrimoniale / conto economico) e non sono state associate: ' +
+      fuoriContesto.slice(0, 4).join('; ') + (fuoriContesto.length > 4 ? '; …' : '') + '.', 'info');
+    if (fuoriSezione) avv(fuoriSezione + ' righe con importi fuori dai prospetti di stato patrimoniale e conto economico (relazione, rendiconto finanziario, note) non sono state lette.', 'info');
     var pagine = Object.keys(scartate);
     if (pagine.length) avv('Nelle pagine ' + pagine.slice(0, 8).join(', ') + (pagine.length > 8 ? ', …' : '') + ' ci sono ' + pagine.reduce(function (s, p) { return s + scartate[p]; }, 0) +
       ' righe con importi non lette perché la pagina non ha una riga con gli anni (di solito note integrative o prospetti che continuano): se contengono voci che ti servono, inseriscile a mano.');
@@ -194,6 +275,16 @@
           else avv(a + ': le voci dell\'attivo riconosciute sommano a ' + nf(somma) + ' contro un totale attivo di ' + nf(t.att) + ' nel PDF (mancano ' + nf(t.att - somma) + '): assegna le righe non riconosciute.', 'rosso');
         }
       }
+    });
+    // conto economico: il risultato operativo calcolato dalle voci riconosciute deve coincidere con la "Differenza tra valore e costi della produzione" del PDF
+    anni.forEach(function (a) {
+      var t = totali[a] || {}, v = {}, ricavi = false;
+      if (t.ebit === undefined) return;
+      r.righe.forEach(function (x) { if (x.voce && M.VOCE[x.voce].tipo === 'ce' && x.valori[a] !== undefined) { v[x.voce] = x.valori[a]; if (x.voce === 'ricavi') ricavi = true; } });
+      if (!ricavi) return;
+      var ebit = M.riclassifica(v).ebit;
+      if (Math.abs(ebit - t.ebit) <= 1) avv(a + ': alla lettura il risultato operativo ricostruito dalle voci riconosciute coincide con quello del PDF (' + nf(t.ebit) + ').', 'info');
+      else avv(a + ': il risultato operativo ricostruito dalle voci riconosciute è ' + nf(ebit) + ' contro ' + nf(t.ebit) + ' nel PDF (differenza ' + nf(t.ebit - ebit) + '): mancano o sono sbagliate delle voci del conto economico, controlla prima di confermare.', 'rosso');
     });
     if (!r.righe.length) avv('Nessuna riga con etichetta e valori trovata sotto le intestazioni degli anni.');
     return r;
