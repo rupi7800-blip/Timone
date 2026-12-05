@@ -134,7 +134,7 @@
   function vistaBenvenuto() {
     return '<h2>Benvenuto</h2>' +
       '<div class="carta"><h3 style="margin-top:0">Prova subito con un\'azienda simulata</h3><p class="muto">Crea un\'azienda di fantasia con bilanci coerenti su più anni: serve a vedere e collaudare tutte le funzioni senza usare dati reali.</p><button class="b" data-a="scheda" data-scheda="collaudo">Apri la simulazione</button></div>' +
-      '<div class="carta"><h3 style="margin-top:0">Azienda reale</h3><p class="muto">Carica il bilancio XBRL depositato al Registro delle Imprese (anche firmato .p7m): l\'azienda viene creata con i suoi dati. In alternativa creala vuota e inserisci il bilancio a mano o da Excel/CSV.</p><div class="riga"><label class="b" style="cursor:pointer">Da bilancio XBRL<input type="file" accept=".xbrl,.xml,.p7m" data-c="fileXbrlNuova" hidden></label><button class="b s" data-a="nuovaAzienda">Nuova azienda vuota</button></div></div>';
+      '<div class="carta"><h3 style="margin-top:0">Azienda reale</h3><p class="muto">Carica il bilancio XBRL depositato al Registro delle Imprese (anche firmato .p7m): l\'azienda viene creata con i suoi dati. In alternativa creala vuota e inserisci il bilancio a mano o da Excel/CSV.</p><div class="riga"><label class="b" style="cursor:pointer">Da bilancio XBRL<input type="file" data-c="fileXbrlNuova" hidden></label><button class="b s" data-a="nuovaAzienda">Nuova azienda vuota</button></div></div>';
   }
   function vistaAccesso() {
     return '<h2>Accesso</h2><div class="carta"><p class="muto">I dati sono su un database remoto: serve un account.</p>' +
@@ -293,7 +293,7 @@
   }
   function bilImporta() {
     var h = '<div class="carta"><h3 style="margin-top:0">Importa il bilancio XBRL</h3><p class="muto">Il file .xbrl depositato al Registro delle Imprese, anche nella versione firmata .p7m. Si leggono i prospetti di tutti gli anni presenti (di solito l\'esercizio e il precedente) e ogni voce viene controllata con i totali ufficiali del bilancio.</p>' +
-      (scrivibile() ? '<label class="b p" style="cursor:pointer">Scegli file XBRL<input type="file" accept=".xbrl,.xml,.p7m" data-c="file" hidden></label>' : '') + '</div>';
+      (scrivibile() ? '<label class="b p" style="cursor:pointer">Scegli file XBRL<input type="file" data-c="file" hidden></label>' : '') + '</div>';
     h += '<div class="carta"><h3 style="margin-top:0">Importa da PDF</h3><p class="muto">Bilancio in PDF con testo selezionabile (non una scansione). Si cerca la riga con gli anni sopra ogni prospetto e si leggono etichette e importi; i totali del documento servono a controllare la lettura. Le righe non riconosciute non vengono indovinate: le assegni tu nell\'anteprima. Il lettore PDF si carica solo quando serve.</p>' +
       (scrivibile() ? '<div class="riga"><label class="b p" style="cursor:pointer">Scegli file PDF<input type="file" accept=".pdf,application/pdf" data-c="file" hidden></label></div>' : '') + '</div>';
     h += '<div class="carta"><h3 style="margin-top:0">Importa da Excel o CSV</h3><p class="muto">Una riga per voce, una colonna per anno. Scarica il modello, compilalo e ricaricalo. Le righe non riconosciute non vengono scartate né indovinate: le assegni tu.</p>' +
@@ -322,9 +322,9 @@
         im.righe.forEach(function (r, i) {
           var dett = im.anni.map(function (a) { return r.valori[a] === undefined ? '' : a + ': ' + nf0.format(r.valori[a]); }).filter(Boolean).join(' · ');
           if (im.tipo === 'xbrl') {
-            h += '<div class="voce" style="grid-template-columns:1fr"><div><b>' + esc(r.etichetta) + '</b> ' + (r.zero ? '<span class="tag">assente nel file = 0</span>' : '') + '<br><span class="muto">' + dett + '</span>' +
+            h += '<div class="voce" style="grid-template-columns:minmax(0,1fr)"><div><b>' + esc(r.etichetta) + '</b> ' + (r.zero ? '<span class="tag">assente nel file = 0</span>' : '') + '<br><span class="muto">' + dett + '</span>' +
               (r.elementi && r.elementi.length ? '<br><span class="muto" style="font-size:12px;word-break:break-all">' + esc(r.elementi.join(' + ')) + '</span>' : '') + (r.nota ? '<br><span class="muto">' + esc(r.nota) + '</span>' : '') + '</div></div>';
-          } else h += '<div class="voce" style="grid-template-columns:1fr"><div><b>' + esc(r.etichetta) + '</b> <span class="muto">' + dett + '</span></div><select data-c="assegna" data-i="' + i + '">' + opz(r.voce) + '</select></div>';
+          } else h += '<div class="voce" style="grid-template-columns:minmax(0,1fr)"><div><b>' + esc(r.etichetta) + '</b> <span class="muto">' + dett + '</span></div><select data-c="assegna" data-i="' + i + '" style="max-width:100%">' + opz(r.voce) + '</select></div>';
         });
         h += '<div class="riga" style="margin-top:12px"><button class="b" data-a="confermaImport">Importa</button><button class="b s" data-a="annullaImport">Annulla</button></div>';
       }
@@ -573,7 +573,7 @@
   function dialogoAziende() {
     Arch.elenco().then(function (el) {
       var h = '<h3 style="margin-top:0">Aziende</h3><div class="lista">' + (el.length ? el.map(function (a) { return '<button data-a="apri" data-id="' + esc(a.id) + '"><span style="flex:1">' + esc(a.nome) + '</span>' + (a.simulata ? '<span class="tag simulato">simulata</span>' : '') + (a.ruolo && a.ruolo !== 'titolare' ? '<span class="tag">' + esc(a.ruolo) + '</span>' : '') + '</button>'; }).join('') : '<p class="muto">Nessuna azienda.</p>') + '</div>' +
-        '<div class="riga" style="margin-top:14px"><button class="b" data-a="nuovaAzienda">Nuova azienda</button><label class="b s" style="cursor:pointer">Da XBRL<input type="file" accept=".xbrl,.xml,.p7m" data-c="fileXbrlNuova" hidden></label><button class="b s" data-a="vai" data-scheda="collaudo">Azienda simulata</button><span class="sp"></span><button class="b s" data-a="chiudi">Chiudi</button></div>';
+        '<div class="riga" style="margin-top:14px"><button class="b" data-a="nuovaAzienda">Nuova azienda</button><label class="b s" style="cursor:pointer">Da XBRL<input type="file" data-c="fileXbrlNuova" hidden></label><button class="b s" data-a="vai" data-scheda="collaudo">Azienda simulata</button><span class="sp"></span><button class="b s" data-a="chiudi">Chiudi</button></div>';
       $('#dlgCorpo').innerHTML = h; $('#dlg').showModal();
     }).catch(function (e) { toast(e.message); });
   }
@@ -635,7 +635,8 @@
   }
   // bilancio da file: XBRL, PDF con testo oppure tabella CSV/Excel (stessa lettura usata dai moduli)
   function leggiFile(file) {
-    var xbrl = /\.(xbrl|xml|p7m)$/i.test(file.name), pdf = /\.pdf$/i.test(file.name);
+    // sul telefono un XBRL può arrivare come .bin: tutto ciò che non è una tabella né un PDF si legge come XBRL (il contenuto è comunque controllato)
+    var pdf = /\.pdf$/i.test(file.name), xbrl = !pdf && !/\.(csv|txt|xlsx?)$/i.test(file.name);
     var lettura = xbrl ? xbrlDa(file) : pdf ? pdfDa(file) : tabellaDa(file).then(function (matrice) { var r = Imp.interpreta(matrice); r.nome = file.name; return r; });
     lettura.then(function (r) {
       stato.importazione = r; disegna();

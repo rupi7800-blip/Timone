@@ -141,7 +141,12 @@
 
   /* legge il testo di un PDF con pdf.js (libreria già importata) e ne restituisce i frammenti */
   function estrai(pdfjs, byte) {
-    return pdfjs.getDocument({ data: byte, isEvalSupported: false }).promise.then(function (doc) {
+    return pdfjs.getDocument({ data: byte, isEvalSupported: false }).promise.catch(function (e) {
+      var nome = e && e.name;
+      if (nome === 'PasswordException') throw new Error('Il PDF è protetto da password: salvane una copia senza protezione e riprova.');
+      if (nome === 'InvalidPDFException' || nome === 'MissingPDFException' || /Invalid PDF|Missing PDF/i.test(e && e.message || '')) throw new Error('Il file non è un PDF valido oppure è danneggiato.');
+      throw new Error('Impossibile aprire il PDF' + (e && e.message ? ' (' + e.message + ')' : '') + '.');
+    }).then(function (doc) {
       var n = Math.min(doc.numPages, MAX_PAGINE), el = [], p = Promise.resolve();
       var troncato = doc.numPages > MAX_PAGINE;
       for (var i = 1; i <= n; i++) (function (num) {

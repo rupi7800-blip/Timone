@@ -136,7 +136,7 @@ function voce(r, id) { return r.righe.filter(function (x) { return x.voce === id
     console.log('File non PDF');
     errore = null;
     try { await P.leggi(lib, new Uint8Array(Buffer.from('questo non è un pdf'))); } catch (e) { errore = e; }
-    vero(!!errore, 'un file non PDF dà errore invece di bloccarsi');
+    vero(errore && /non è un PDF valido/.test(errore.message), 'un file non PDF dà un errore in italiano invece di bloccarsi (' + (errore && errore.message) + ')');
   }
 
   // ---------- sinonimi civilistici aggiunti a importa.js
