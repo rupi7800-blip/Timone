@@ -644,7 +644,7 @@
             var chiudiOcr = function () { try { y[0].terminate(); } catch (er) { /* già chiuso */ } };
             return Pdf.leggi(y[1], byte.slice(), {
               avanzamento: function (i, tot) { toast('OCR pagina ' + i + ' di ' + tot + '…'); },
-              riconosci: function (cv) { return y[0].recognize(cv).then(function (r) { return (r.data.words || []).map(function (w) { return { text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1, conf: w.confidence }; }); }); }
+              riconosci: function (cv) { return y[0].recognize(cv).then(function (r) { var out = []; (r.data.lines || []).forEach(function (l, li) { (l.words || []).forEach(function (w) { out.push({ text: w.text, x0: w.bbox.x0, y0: w.bbox.y0, x1: w.bbox.x1, y1: w.bbox.y1, conf: w.confidence, riga: li }); }); }); return out; }); }
             }).then(function (r) { chiudiOcr(); return r; }, function (er) { chiudiOcr(); throw er; });
           });
         });

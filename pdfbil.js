@@ -353,12 +353,15 @@
 
   /* parole dell'OCR (pixel, origine in alto a sinistra) -> frammenti come quelli di pdf.js (punti, origine in basso a sinistra) */
   function daParoleOcr(parole, pagina, scala, altezzaPx) {
-    var el = [], scartati = 0;
+    var el = [], scartati = 0, quota = {};
+    // una scansione storta inclina le righe: tutte le parole della stessa riga dell'OCR condividono la quota verticale media
+    (parole || []).forEach(function (w) { if (w.riga !== undefined) { var q = quota[w.riga] = quota[w.riga] || { s: 0, n: 0 }; q.s += w.y1; q.n++; } });
     (parole || []).forEach(function (w) {
       var t = String(w.text || '').trim();
       if (!t) return;
       if (/\d/.test(t) && !(w.conf >= CONF_MIN)) { scartati++; return; }
-      el.push({ s: t, x: w.x0 / scala, y: (altezzaPx - w.y1) / scala, w: (w.x1 - w.x0) / scala, p: pagina });
+      var y1 = w.riga !== undefined ? quota[w.riga].s / quota[w.riga].n : w.y1;
+      el.push({ s: t, x: w.x0 / scala, y: (altezzaPx - y1) / scala, w: (w.x1 - w.x0) / scala, p: pagina });
     });
     return { elementi: el, scartati: scartati };
   }

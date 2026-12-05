@@ -194,6 +194,8 @@ function voce(r, id) { return r.righe.filter(function (x) { return x.voce === id
   // OCR: parole in pixel -> frammenti in punti; i numeri poco sicuri si scartano
   var oc = P.daParoleOcr([{ text: 'Totale', x0: 300, y0: 100, x1: 450, y1: 130, conf: 95 }, { text: '1.234', x0: 900, y0: 100, x1: 1000, y1: 130, conf: 91 }, { text: '5.678', x0: 1200, y0: 100, x1: 1300, y1: 130, conf: 40 }], 2, 3, 3000);
   vero(oc.elementi.length === 2 && oc.scartati === 1 && oc.elementi[1].s === '1.234' && oc.elementi[1].p === 2 && Math.abs(oc.elementi[1].y - 2870 / 3) < 1e-9 && Math.abs(oc.elementi[1].x - 300) < 1e-9, 'OCR: coordinate in punti, numero con confidenza bassa scartato');
+  var oc2 = P.daParoleOcr([{ text: 'Rimanenze', x0: 0, y0: 0, x1: 100, y1: 100, conf: 95, riga: 0 }, { text: '1.200', x0: 900, y0: 0, x1: 1000, y1: 112, conf: 95, riga: 0 }], 1, 1, 1000);
+  vero(Math.abs(oc2.elementi[0].y - oc2.elementi[1].y) < 1e-9, 'OCR: le parole della stessa riga (anche se la scansione è storta) hanno la stessa quota');
   // D1: una voce che compare due volte con valori diversi non viene associata a nessuna riga
   var d1 = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, riga(700, 'Per servizi', '400', '380'), riga(680, 'Per servizi', '9.999', '8.888')]))]);
   vero(!voce(d1, 'servizi') && d1.livelli.some(function (l, i) { return l === 'rosso' && /compare 2 volte con valori diversi/.test(d1.avvisi[i]); }), 'D1: voce doppia con valori diversi: nessuna associata e avviso rosso');
