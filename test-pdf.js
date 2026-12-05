@@ -37,7 +37,7 @@ function riga(y, et, v1, v2, nota) {
   if (v2 !== undefined) r.push({ x: XB - 5.5 * v2.length, y: y, s: v2 });
   return r;
 }
-function intest(y, a, b, et) { return [{ x: 60, y: y, s: et || '' }, { x: XA - 20, y: y, s: a }, { x: XB - 20, y: y, s: b }]; }
+function intest(y, a, b, et) { return [{ x: 60, y: y, s: et || '' }, { x: XA - 5.5 * a.length, y: y, s: a }, { x: XB - 5.5 * b.length, y: y, s: b }]; }   // anni allineati a destra come gli importi
 function unisci(liste) { return [].concat.apply([], liste); }
 
 function bilancio(totaleAttivo2024) {
@@ -86,6 +86,60 @@ function voce(r, id) { return r.righe.filter(function (x) { return x.voce === id
   vero(sp.righe.length === 0 && /anni/.test(sp.avvisi[0]) && sp.tipo === 'pdf', 'senza intestazione degli anni: avviso chiaro, nessuna riga');
   var solo = P.interpreta([{ s: 'Nota integrativa: nel 2024 la societa ha deciso di rinnovare i macchinari aziendali', x: 10, y: 100, w: 400, p: 0 }]);
   vero(solo.anni.length === 0, 'una frase con un anno non è scambiata per un\'intestazione');
+
+  // ---------- casi che non devono mai produrre un numero sbagliato (revisione advisor B1-B3)
+  console.log('Intestazioni, colonne e segni');
+  function el(lista, p) { return lista.map(function (t) { return { s: t.s, x: t.x, y: t.y, w: t.w || 5.5 * t.s.length, p: p || 0 }; }); }
+  function tok(y, s, x1, w) { w = w || 5.5 * s.length; return { s: s, x: x1 - w, y: y, w: w }; }   // frammento con bordo destro in x1
+  var testata = intest(730, '2024', '2023');
+  function leggiEl(liste) { return P.interpreta([].concat.apply([], liste)); }
+
+  // B2: una pagina di continuazione senza intestazione non eredita le colonne della pagina precedente
+  var b2 = leggiEl([el(unisci([testata, riga(700, 'Rimanenze', '300.000', '280.000')]), 0),
+    el(unisci([[{ x: 300, y: 760, s: 'BILANCIO AL 31/12/2024' }], riga(700, 'Servizi', '400.000', '380.000'), riga(680, 'Ricavi delle vendite', '9.000.000', '8.000.000')]), 1)]);
+  vero(voce(b2, 'rimanenze') && voce(b2, 'rimanenze').valori[2024] === 300000, 'B2: la prima pagina si legge');
+  vero(!voce(b2, 'servizi') && !voce(b2, 'ricavi'), 'B2: la pagina senza intestazione degli anni non è letta con le colonne della precedente');
+  vero(b2.avvisi.some(function (a) { return /pagine 2/.test(a) && /2 righe/.test(a); }), 'B2: l\'utente è avvisato delle righe non lette');
+  vero(b2.anni.join() === '2023,2024', 'B2: un titolo con una data non crea colonne (' + b2.anni.join() + ')');
+
+  // B3b: riga dati con importi che somigliano ad anni non è un\'intestazione
+  var b3b = leggiEl([el(unisci([testata, riga(700, 'Altri oneri straordinari', '2021', '2019'), riga(680, 'Rimanenze', '300.000', '280.000')]))]);
+  vero(b3b.anni.join() === '2023,2024', 'B3: "Altri oneri 2021 2019" non crea gli anni 2019/2021 (' + b3b.anni.join() + ')');
+  vero(voce(b3b, 'rimanenze') && voce(b3b, 'rimanenze').valori[2024] === 300000, 'B3: le righe dopo restano sugli anni giusti');
+  vero(b3b.righe.some(function (x) { return x.valori[2024] === 2021 && x.valori[2023] === 2019; }), 'B3: gli importi 2021 e 2019 restano importi');
+
+  // B3c: anni ripetuti (lordo/fondo/netto) → nessuna colonna, nessun valore indovinato
+  var b3c = leggiEl([el(unisci([intest(730, '2024', '2024'), riga(700, 'Rimanenze', '300.000', '280.000')]))]);
+  vero(b3c.anni.length === 0 && b3c.righe.length === 0, 'B3: intestazione con anni duplicati rifiutata');
+  var b3d = leggiEl([el(unisci([testata, riga(700, 'Rimanenze', '300.000', '280.000'), intest(680, '2024', '2024'), riga(660, 'Servizi', '1.000', '2.000')]))]);
+  vero(voce(b3d, 'rimanenze') && !voce(b3d, 'servizi'), 'B3: dopo un\'intestazione ambigua le colonne vecchie decadono');
+  vero(leggiEl([el([{ x: 60, y: 700, s: 'Bilancio al 31/12/2024' }, { x: 300, y: 700, s: '31/12/2023' }, { x: 60, y: 680, s: 'Rimanenze' }, tok(680, '300.000', XA)])]).anni.length === 0, 'B3: un titolo con parole estranee non è un\'intestazione');
+
+  // B1: colonna "Note" e importi vicini
+  var nota = leggiEl([el(unisci([testata, [{ x: 60, y: 700, s: 'Debiti verso fornitori' }, tok(700, '5', XA - 45), tok(700, '240.000', XB)]]))]);
+  var dnota = voce(nota, 'debiti_fornitori');
+  vero(dnota && dnota.valori[2024] === undefined && dnota.valori[2023] === 240000, 'B1: il numero di nota non prende il posto di un importo mancante ("-")');
+  var vicina = leggiEl([el(unisci([testata, [{ x: 60, y: 700, s: 'Debiti verso fornitori' }, tok(700, '5', XA - 12), tok(700, '250.000', XA), tok(700, '240.000', XB)]]))]);
+  var dv = voce(vicina, 'debiti_fornitori');
+  vero(dv && dv.valori[2024] !== 5 && dv.valori[2023] === 240000, 'B1: una nota a 12 punti dall\'importo non diventa mai l\'importo (letto: ' + (dv && dv.valori[2024]) + ')');
+  var fuori = leggiEl([el(unisci([testata, [{ x: 60, y: 700, s: 'Debiti verso fornitori' }, tok(700, '250.000', XA + 50)]]))]);
+  vero(!voce(fuori, 'debiti_fornitori') && fuori.avvisi.some(function (a) { return /non allineati/.test(a); }), 'importi fuori dalle colonne: riga ignorata e segnalata');
+  var amb = leggiEl([el(unisci([testata, [{ x: 60, y: 700, s: 'Debiti verso fornitori' }, tok(700, '5', XA - 4), tok(700, '250.000', XA), tok(700, '240.000', XB)]]))]);
+  var damb = voce(amb, 'debiti_fornitori');
+  vero(damb && damb.valori[2024] === undefined && damb.valori[2023] === 240000, 'B1: due numeri indistinguibili sotto la stessa colonna → cella vuota');
+  vero(amb.livelli.some(function (l, i) { return l === 'rosso' && /più numeri possibili/.test(amb.avvisi[i]); }), 'B1: la cella lasciata vuota è segnalata in rosso');
+
+  // segni e migliaia staccati dal PDF
+  function riga1(et, v) { return unisci([testata, [{ x: 60, y: 700, s: et }].concat(v)]); }
+  var neg1 = leggiEl([el(riga1('Fondi per rischi e oneri', [tok(700, '(', XA - 31, 3), tok(700, '1.500', XA - 4, 27.5), tok(700, ')', XA, 3)]))]);
+  vero(voce(neg1, 'fondi_rischi') && voce(neg1, 'fondi_rischi').valori[2024] === -1500, 'segno: "( 1.500 )" staccato = -1500');
+  var neg2 = leggiEl([el(riga1('Fondi per rischi e oneri', [tok(700, '-', XA - 31, 3), tok(700, '1.500', XA - 1, 27.5)]))]);
+  vero(voce(neg2, 'fondi_rischi') && voce(neg2, 'fondi_rischi').valori[2024] === -1500, 'segno: "- 1.500" staccato = -1500');
+  var neg3 = leggiEl([el(riga1('Fondi per rischi e oneri', [tok(700, '–1.500', XA)]))]);
+  vero(voce(neg3, 'fondi_rischi') && voce(neg3, 'fondi_rischi').valori[2024] === -1500, 'segno: trattino lungo "–1.500" = -1500');
+  var mig = leggiEl([el(riga1('Rimanenze', [tok(700, '1', XA - 40, 5.5), tok(700, '840', XA - 18.5, 16.5), tok(700, '000', XA, 16.5)]))]);
+  vero(voce(mig, 'rimanenze') && voce(mig, 'rimanenze').valori[2024] === 1840000, 'migliaia con spazio "1 840 000" = 1840000 (' + (voce(mig, 'rimanenze') && voce(mig, 'rimanenze').valori[2024]) + ')');
+  vero(Imp.numero('(1.500') === null && Imp.numero('1.500)') === null && Imp.numero('(1.500)') === -1500, 'Importa.numero rifiuta le parentesi non bilanciate');
 
   // ---------- lettura di un PDF vero
   var lib;

@@ -65,6 +65,7 @@
     var s = String(x === null || x === undefined ? '' : x).trim();
     if (!s) return null;
     var neg = /^\(.*\)$/.test(s) || /^[-−]/.test(s) || /[-−]$/.test(s);
+    if ((s.match(/\(/g) || []).length !== (s.match(/\)/g) || []).length) return null;   // parentesi non bilanciate: il segno sarebbe incerto
     s = s.replace(/[€\s()−-]/g, '');
     if (!/^[0-9.,]+$/.test(s)) return null;
     if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.');        // formato italiano

@@ -4,6 +4,8 @@
    "31/12/2024  31/12/2023") guidano l'assegnazione dei numeri, e la tabella ottenuta passa dal
    riconoscimento delle voci di importa.js, come un CSV: le righe non riconosciute NON vengono indovinate,
    restano da assegnare a mano nell'anteprima.
+   Principio: meglio perdere una riga che importare un numero sbagliato. Nel dubbio la cella resta vuota e
+   l'utente ne è avvisato (colonne ambigue, pagine senza intestazione degli anni, totali che non quadrano).
    Funziona solo con PDF che contengono testo; le scansioni (immagini) richiedono un OCR, non disponibile. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./importa.js'), require('./motore.js'));
@@ -13,10 +15,18 @@
 
   var TOLL_RIGA = 3;            // punti di scarto in verticale per stare sulla stessa riga
   var MAX_PAGINE = 80;
+  var MAX_FRAMMENTI = 200000;   // oltre questo il PDF non è un bilancio: si rifiuta invece di bloccare la pagina
+  var GAP_SEGNO = 6;            // punti: distanza massima tra un "(" o "-" staccato e il suo numero
+  var DIFF_AMBIGUA = 8;         // punti: due numeri sotto la stessa colonna più vicini di così = ambiguo
   var RE_ANNO = /^(19|20)\d{2}$/;
   var RE_DATA = /^\d{1,2}[\/.\-]\d{1,2}[\/.\-]((19|20)\d{2})$/;
+  // parole ammesse in una riga di intestazione degli anni: se ce ne sono altre, la riga è una riga dati o un titolo
+  var PAROLE_INTESTAZIONE = ['esercizio', 'esercizi', 'chiuso', 'chiusi', 'al', 'anno', 'anni', 'data', 'euro', 'eur', 'in', 'di', 'importi', 'importo',
+    'valori', 'valore', 'saldo', 'saldi', 'descrizione', 'voci', 'voce', 'nota', 'note', 'precedente', 'corrente', 'consuntivo', 'rif', 'e'];
 
-  // frammenti di testo → righe di "parole" con ascissa di inizio e fine
+  function normEt(s) { return String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
+
+  // frammenti di testo → righe di "parole" con ascissa di inizio e fine (ogni riga porta .p = pagina)
   function righeDa(elementi) {
     var el = elementi.filter(function (e) { return e && String(e.s).trim() !== '' && isFinite(e.x) && isFinite(e.y); })
       .sort(function (a, b) { return (a.p || 0) - (b.p || 0) || b.y - a.y || a.x - b.x; });
@@ -31,6 +41,7 @@
         var s = String(e.s), w = isFinite(e.w) && e.w > 0 ? e.w : s.length * 5, re = /\S+/g, m;
         while ((m = re.exec(s))) parole.push({ t: m[0], x0: e.x + w * m.index / s.length, x1: e.x + w * (m.index + m[0].length) / s.length });
       });
+      parole.p = gr.p;
       return parole;
     });
   }
@@ -41,6 +52,23 @@
   }
   function enumeratore(t) { return /^([A-Za-z0-9]{1,4}\.)*[A-Za-z0-9]{1,4}\)$/.test(t) || /^\d{1,2}\.$/.test(t); }
   function eNumero(t) { return /\d/.test(t) && !enumeratore(t) && Imp.numero(t) !== null; }
+
+  /* Ricompone i numeri spezzati dal PDF: "( 1.500 )" → "(1.500)", "- 1.500" → "-1.500", "1 840 000" → "1840000".
+     Il segno meno tipografico (– — −) diventa "-". Un segno perso trasformerebbe un negativo in positivo senza alcun segnale. */
+  function ricomponi(parole) {
+    var out = [];
+    parole.forEach(function (w) {
+      var cur = { t: w.t.replace(/^[–—−]/, '-'), x0: w.x0, x1: w.x1 }, last = out[out.length - 1];
+      if (last && cur.x0 - last.x1 < GAP_SEGNO) {
+        if ((last.t === '(' || last.t === '-' || last.t === '€') && /^\d/.test(cur.t)) { last.t += cur.t; last.x1 = cur.x1; return; }
+        if (cur.t === ')' && /^[(-]*[\d.,]*\d$/.test(last.t) && last.t.indexOf('(') >= 0) { last.t += ')'; last.x1 = cur.x1; return; }
+        if (/^\d{3}$/.test(cur.t) && /^[(-]*\d{1,3}(\d{3})*$/.test(last.t)) { last.t += cur.t; last.x1 = cur.x1; return; }   // migliaia separate da spazio
+      }
+      out.push(cur);
+    });
+    out.p = parole.p;
+    return out;
+  }
 
   // toglie i numeratori degli schemi civilistici: "A)", "B.I.1)", "II -", "1)"
   function pulisciEtichetta(parole) {
@@ -53,22 +81,28 @@
     return p.map(function (w) { return w.t; }).join(' ').replace(/\s+/g, ' ').trim();
   }
 
-  // se la riga è un'intestazione di anni restituisce le colonne {anno, c, x1}, altrimenti null
+  /* Riga di intestazione degli anni? Restituisce null se non lo è, altrimenti {colonne}: colonne è null quando
+     l'intestazione è ambigua (anni ripetuti, es. "Lordo 2024 · Fondo 2024 · Netto 2024"): in quel caso le colonne
+     vecchie decadono invece di restare in uso. Una riga è un'intestazione solo se oltre agli anni contiene
+     soltanto parole da intestazione: un titolo ("Bilancio al 31/12/2024") o una riga dati con importi che
+     somigliano ad anni ("Altri oneri  2021  2019") non lo sono. */
   function intestazione(parole) {
-    var colonne = [], altre = 0, testo = [];
+    var colonne = [], altre = 0, parolaEstranea = false;
     parole.forEach(function (w) {
       var a = annoDi(w.t);
       if (a !== null) colonne.push({ anno: a, c: (w.x0 + w.x1) / 2, x1: w.x1 });
       else if (eNumero(w.t)) altre++;
-      else testo.push(w);
+      else normEt(w.t).split(' ').forEach(function (x) { if (x && PAROLE_INTESTAZIONE.indexOf(x) < 0) parolaEstranea = true; });
     });
-    if (!colonne.length || altre || testo.length > 6) return null;
+    if (!colonne.length || altre || parolaEstranea) return null;
     var anni = colonne.map(function (c) { return c.anno; });
-    if (Math.max.apply(null, anni) - Math.min.apply(null, anni) > 5) return null;      // importi che somigliano ad anni
-    if (testo.length && Imp.riconosci(pulisciEtichetta(testo))) return null;           // è una voce di bilancio, non un titolo
-    return colonne;
+    if (Math.max.apply(null, anni) - Math.min.apply(null, anni) > 5) return null;
+    var distinti = anni.filter(function (a, i) { return anni.indexOf(a) === i; });
+    return { colonne: distinti.length === anni.length ? colonne : null };
   }
 
+  // colonna più vicina a una parola numerica: {col, d} oppure null se è troppo lontana da qualunque colonna
+  // (gli importi sono allineati a destra sotto l'anno: conta soprattutto il bordo destro; i numeri di "Nota" restano fuori)
   function colonnaPiuVicina(w, colonne) {
     var cw = (w.x0 + w.x1) / 2, best = null, d = Infinity;
     colonne.forEach(function (col) {
@@ -77,33 +111,48 @@
     });
     var passo = Infinity, xs = colonne.map(function (c) { return c.c; }).sort(function (a, b) { return a - b; });
     for (var i = 1; i < xs.length; i++) passo = Math.min(passo, xs[i] - xs[i - 1]);
-    var soglia = isFinite(passo) ? Math.max(25, passo / 2) : 80;
-    return d <= soglia ? best : null;
+    var soglia = isFinite(passo) ? Math.max(12, passo / 4) : 40;
+    return d <= soglia ? { col: best, d: d } : null;
   }
 
   var TOT_ATTIVO = ['totale attivo', 'totale attivita', 'totale stato patrimoniale attivo'];
   var TOT_PASSIVO = ['totale passivo', 'totale passivita', 'totale passivo e patrimonio netto', 'totale passivita e patrimonio netto',
     'totale patrimonio netto e passivo', 'totale stato patrimoniale passivo'];
-  function normEt(s) { return String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); }
 
   /* frammenti {s, x, y, w, p} → risultato dell'anteprima (stesso formato di Importa.interpreta, con tipo 'pdf') */
   function interpreta(elementi) {
-    var righe = righeDa(elementi || []), colonne = null, anniOrdine = [], dati = [], totali = {};
-    righe.forEach(function (parole) {
+    var righe = righeDa(elementi || []), colonne = null, pagCorrente = null, anniOrdine = [], dati = [], totali = {};
+    var ambigue = [], scartate = {}, nonAllineate = [];
+    righe.forEach(function (grezza) {
+      var parole = ricomponi(grezza), pag = grezza.p;
+      if (pagCorrente !== null && pag !== pagCorrente) colonne = null;      // le colonne valgono solo nella pagina della loro intestazione
+      pagCorrente = pag;
       var h = intestazione(parole);
-      if (h) { colonne = h; h.forEach(function (c) { if (anniOrdine.indexOf(c.anno) < 0) anniOrdine.push(c.anno); }); return; }
-      if (!colonne) return;
+      if (h) {
+        colonne = h.colonne;
+        if (colonne) colonne.forEach(function (c) { if (anniOrdine.indexOf(c.anno) < 0) anniOrdine.push(c.anno); });
+        return;
+      }
       var iPrimo = -1;
       for (var i = 0; i < parole.length; i++) if (eNumero(parole[i].t)) { iPrimo = i; break; }
       if (iPrimo < 1) return;                                   // senza etichetta o senza numeri
       var etichetta = pulisciEtichetta(parole.slice(0, iPrimo));
       if (!etichetta || !/[A-Za-zÀ-ÿ]{2}/.test(etichetta)) return;
-      var valori = {}, qualche = false;
+      if (!colonne) { if (anniOrdine.length) scartate[pag + 1] = (scartate[pag + 1] || 0) + 1; return; }
+      var cand = {};
       parole.slice(iPrimo).forEach(function (w) {
         if (!eNumero(w.t)) return;
-        var col = colonnaPiuVicina(w, colonne); if (!col) return;
-        if (valori[col.anno] === undefined) { valori[col.anno] = Imp.numero(w.t); qualche = true; }
+        var m = colonnaPiuVicina(w, colonne); if (!m) return;
+        (cand[m.col.anno] = cand[m.col.anno] || []).push({ v: Imp.numero(w.t), d: m.d });
       });
+      if (!Object.keys(cand).length) { nonAllineate.push(etichetta); return; }          // importi non sotto nessuna colonna degli anni
+      var valori = {}, qualche = false, ambigua = false;
+      Object.keys(cand).forEach(function (a) {
+        var c = cand[a].sort(function (x, y) { return x.d - y.d; });
+        if (c.length > 1 && c[1].d - c[0].d < DIFF_AMBIGUA) { ambigua = true; return; }   // due numeri possibili: meglio nessuno
+        valori[a] = c[0].v; qualche = true;
+      });
+      if (ambigua) ambigue.push(etichetta);
       if (!qualche) return;
       var n = normEt(etichetta), tipo = TOT_ATTIVO.indexOf(n) >= 0 ? 'att' : TOT_PASSIVO.indexOf(n) >= 0 ? 'pas' : null;
       if (tipo) { Object.keys(valori).forEach(function (a) { totali[a] = totali[a] || {}; if (totali[a][tipo] === undefined) totali[a][tipo] = valori[a]; }); return; }
@@ -119,18 +168,23 @@
     var r = Imp.interpreta(matrice);
     r.tipo = 'pdf'; r.totali = totali; r.livelli = r.avvisi.map(function () { return ''; });
     var avv = function (testo, livello) { r.avvisi.push(testo); r.livelli.push(livello || ''); };
-    // verifica sui totali del documento
     var nf = function (v) { return new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0 }).format(v); };
+    if (ambigue.length) avv(ambigue.length + (ambigue.length === 1 ? ' riga ha' : ' righe hanno') + ' più numeri possibili sotto la stessa colonna: per non sbagliare sono state lasciate vuote (' +
+      ambigue.slice(0, 4).join('; ') + (ambigue.length > 4 ? '; …' : '') + '). Inseriscile a mano.', 'rosso');
+    if (nonAllineate.length) avv(nonAllineate.length + (nonAllineate.length === 1 ? ' riga ha' : ' righe hanno') + ' importi non allineati alle colonne degli anni e ' + (nonAllineate.length === 1 ? 'è stata ignorata' : 'sono state ignorate') +
+      ' (' + nonAllineate.slice(0, 4).join('; ') + (nonAllineate.length > 4 ? '; …' : '') + '): inseriscile a mano.');
+    var pagine = Object.keys(scartate);
+    if (pagine.length) avv('Nelle pagine ' + pagine.slice(0, 8).join(', ') + (pagine.length > 8 ? ', …' : '') + ' ci sono ' + pagine.reduce(function (s, p) { return s + scartate[p]; }, 0) +
+      ' righe con importi non lette perché la pagina non ha una riga con gli anni (di solito note integrative o prospetti che continuano): se contengono voci che ti servono, inseriscile a mano.');
+    // controllo sui totali del documento, fatto al momento della lettura (non si aggiorna dopo le assegnazioni a mano)
     anni.forEach(function (a) {
       var t = totali[a] || {};
-      if (t.att !== undefined && t.pas !== undefined) {
-        if (Math.abs(t.att - t.pas) > 1) avv(a + ': il totale attivo (' + nf(t.att) + ') e il totale passivo (' + nf(t.pas) + ') letti dal PDF non coincidono: controlla che i numeri siano stati letti bene.', 'rosso');
-      }
+      if (t.att !== undefined && t.pas !== undefined && Math.abs(t.att - t.pas) > 1) avv(a + ': il totale attivo (' + nf(t.att) + ') e il totale passivo (' + nf(t.pas) + ') letti dal PDF non coincidono: controlla che i numeri siano stati letti bene.', 'rosso');
       if (t.att !== undefined) {
         var somma = 0, qualche = false;
         r.righe.forEach(function (x) { if (x.voce && M.VOCE[x.voce].tipo === 'att' && x.valori[a] !== undefined) { somma += x.valori[a]; qualche = true; } });
         if (qualche) {
-          if (Math.abs(somma - t.att) <= 1) avv(a + ': le voci dell\'attivo riconosciute sommano al totale attivo del PDF (' + nf(t.att) + ').', 'info');
+          if (Math.abs(somma - t.att) <= 1) avv(a + ': alla lettura le voci dell\'attivo riconosciute sommano al totale attivo del PDF (' + nf(t.att) + ').', 'info');
           else avv(a + ': le voci dell\'attivo riconosciute sommano a ' + nf(somma) + ' contro un totale attivo di ' + nf(t.att) + ' nel PDF (mancano ' + nf(t.att - somma) + '): assegna le righe non riconosciute.', 'rosso');
         }
       }
@@ -141,17 +195,21 @@
 
   /* legge il testo di un PDF con pdf.js (libreria già importata) e ne restituisce i frammenti */
   function estrai(pdfjs, byte) {
+    var documento = null;
+    function chiudi() { try { if (documento) documento.destroy(); } catch (e) { /* già chiuso */ } }
     return pdfjs.getDocument({ data: byte, isEvalSupported: false }).promise.catch(function (e) {
       var nome = e && e.name;
       if (nome === 'PasswordException') throw new Error('Il PDF è protetto da password: salvane una copia senza protezione e riprova.');
       if (nome === 'InvalidPDFException' || nome === 'MissingPDFException' || /Invalid PDF|Missing PDF/i.test(e && e.message || '')) throw new Error('Il file non è un PDF valido oppure è danneggiato.');
       throw new Error('Impossibile aprire il PDF' + (e && e.message ? ' (' + e.message + ')' : '') + '.');
     }).then(function (doc) {
+      documento = doc;
       var n = Math.min(doc.numPages, MAX_PAGINE), el = [], p = Promise.resolve();
       var troncato = doc.numPages > MAX_PAGINE;
       for (var i = 1; i <= n; i++) (function (num) {
         p = p.then(function () { return doc.getPage(num); }).then(function (pag) { return pag.getTextContent(); }).then(function (tc) {
           tc.items.forEach(function (it) { if (typeof it.str === 'string' && it.transform) el.push({ s: it.str, x: it.transform[4], y: it.transform[5], w: it.width, p: num }); });
+          if (el.length > MAX_FRAMMENTI) throw new Error('Il PDF contiene troppo testo per essere un bilancio (oltre ' + MAX_FRAMMENTI + ' frammenti): non lo leggo per non bloccare l\'app.');
         });
       })(i);
       return p.then(function () {
@@ -159,7 +217,7 @@
         if (caratteri < 30) throw new Error('Il PDF non contiene testo selezionabile (probabile scansione): serve il riconoscimento OCR, non ancora disponibile. Scarica la versione con testo dal gestionale o dal Registro Imprese, oppure usa XBRL, Excel o CSV.');
         return { elementi: el, pagine: doc.numPages, troncato: troncato };
       });
-    });
+    }).then(function (x) { chiudi(); return x; }, function (e) { chiudi(); throw e; });
   }
 
   function leggi(pdfjs, byte) {
@@ -171,5 +229,5 @@
     });
   }
 
-  return { righeDa: righeDa, interpreta: interpreta, estrai: estrai, leggi: leggi, MAX_PAGINE: MAX_PAGINE };
+  return { righeDa: righeDa, ricomponi: ricomponi, interpreta: interpreta, estrai: estrai, leggi: leggi, MAX_PAGINE: MAX_PAGINE };
 });
