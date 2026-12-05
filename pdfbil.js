@@ -16,8 +16,8 @@
   var TOLL_RIGA = 3;            // punti di scarto in verticale per stare sulla stessa riga
   var MAX_PAGINE = 80;
   var MAX_FRAMMENTI = 200000;   // oltre questo il PDF non è un bilancio: si rifiuta invece di bloccare la pagina
-  var GAP_SEGNO = 6;            // punti: distanza massima tra un "(" o "-" staccato e il suo numero
-  var DIFF_AMBIGUA = 8;         // punti: due numeri sotto la stessa colonna più vicini di così = ambiguo
+  var GAP_SEGNO = 6;            // punti: distanza massima tra una "(" staccata e il suo numero
+  var GAP_MENO = 3.5;           // punti: distanza massima tra un "-" staccato e il suo numero (circa uno spazio)
   var RE_ANNO = /^(19|20)\d{2}$/;
   var RE_DATA = /^\d{1,2}[\/.\-]\d{1,2}[\/.\-]((19|20)\d{2})$/;
   // parole ammesse in una riga di intestazione degli anni: se ce ne sono altre, la riga è una riga dati o un titolo
@@ -55,12 +55,16 @@
 
   /* Ricompone i numeri spezzati dal PDF: "( 1.500 )" → "(1.500)", "- 1.500" → "-1.500", "1 840 000" → "1840000".
      Il segno meno tipografico (– — −) diventa "-". Un segno perso trasformerebbe un negativo in positivo senza alcun segnale. */
-  function ricomponi(parole) {
+  function ricomponi(parole, colonne) {
     var out = [];
     parole.forEach(function (w) {
       var cur = { t: w.t.replace(/^[–—−]/, '-'), x0: w.x0, x1: w.x1 }, last = out[out.length - 1];
       if (last && cur.x0 - last.x1 < GAP_SEGNO) {
-        if ((last.t === '(' || last.t === '-' || last.t === '€') && /^\d/.test(cur.t)) { last.t += cur.t; last.x1 = cur.x1; return; }
+        if (last.t === '-' && /^\d/.test(cur.t) && cur.x0 - last.x1 <= GAP_MENO) {
+          // un trattino che sta sotto una colonna è la cella vuota di quell'anno, non il meno del numero della colonna accanto
+          var a = colonne && colonnaPiuVicina(last, colonne), b = a && colonnaPiuVicina({ x0: last.x0, x1: cur.x1 }, colonne);
+          if (!(a && (!b || b.col !== a.col))) { last.t += cur.t; last.x1 = cur.x1; return; }
+        } else if ((last.t === '(' || last.t === '€') && /^\d/.test(cur.t)) { last.t += cur.t; last.x1 = cur.x1; return; }
         if (cur.t === ')' && /^[(-]*[\d.,]*\d$/.test(last.t) && last.t.indexOf('(') >= 0) { last.t += ')'; last.x1 = cur.x1; return; }
         if (/^\d{3}$/.test(cur.t) && /^[(-]*\d{1,3}(\d{3})*$/.test(last.t)) { last.t += cur.t; last.x1 = cur.x1; return; }   // migliaia separate da spazio
       }
@@ -98,7 +102,7 @@
     var anni = colonne.map(function (c) { return c.anno; });
     if (Math.max.apply(null, anni) - Math.min.apply(null, anni) > 5) return null;
     var distinti = anni.filter(function (a, i) { return anni.indexOf(a) === i; });
-    return { colonne: distinti.length === anni.length ? colonne : null };
+    return { colonne: distinti.length === anni.length && distinti.length >= 2 ? colonne : null };   // un solo anno = titolo o prospetto non confrontabile: non vale
   }
 
   // colonna più vicina a una parola numerica: {col, d} oppure null se è troppo lontana da qualunque colonna
@@ -124,7 +128,7 @@
     var righe = righeDa(elementi || []), colonne = null, pagCorrente = null, anniOrdine = [], dati = [], totali = {};
     var ambigue = [], scartate = {}, nonAllineate = [];
     righe.forEach(function (grezza) {
-      var parole = ricomponi(grezza), pag = grezza.p;
+      var parole = ricomponi(grezza, colonne), pag = grezza.p;
       if (pagCorrente !== null && pag !== pagCorrente) colonne = null;      // le colonne valgono solo nella pagina della loro intestazione
       pagCorrente = pag;
       var h = intestazione(parole);
@@ -139,17 +143,19 @@
       var etichetta = pulisciEtichetta(parole.slice(0, iPrimo));
       if (!etichetta || !/[A-Za-zÀ-ÿ]{2}/.test(etichetta)) return;
       if (!colonne) { if (anniOrdine.length) scartate[pag + 1] = (scartate[pag + 1] || 0) + 1; return; }
-      var cand = {};
+      var cand = {}, dubbia = false, primoBordo = Math.min.apply(null, colonne.map(function (c) { return c.x1; }));
       parole.slice(iPrimo).forEach(function (w) {
         if (!eNumero(w.t)) return;
-        var m = colonnaPiuVicina(w, colonne); if (!m) return;
+        var m = colonnaPiuVicina(w, colonne);
+        if (!m) { if (w.x1 > primoBordo - 12) dubbia = true; return; }   // un importo non assegnabile nella zona delle colonne (i numeri di "Nota" stanno più a sinistra)
         (cand[m.col.anno] = cand[m.col.anno] || []).push({ v: Imp.numero(w.t), d: m.d });
       });
+      if (dubbia) { nonAllineate.push(etichetta); return; }
       if (!Object.keys(cand).length) { nonAllineate.push(etichetta); return; }          // importi non sotto nessuna colonna degli anni
       var valori = {}, qualche = false, ambigua = false;
       Object.keys(cand).forEach(function (a) {
         var c = cand[a].sort(function (x, y) { return x.d - y.d; });
-        if (c.length > 1 && c[1].d - c[0].d < DIFF_AMBIGUA) { ambigua = true; return; }   // due numeri possibili: meglio nessuno
+        if (c.length > 1) { ambigua = true; return; }   // due numeri possibili: meglio nessuno
         valori[a] = c[0].v; qualche = true;
       });
       if (ambigua) ambigue.push(etichetta);
@@ -171,7 +177,7 @@
     var nf = function (v) { return new Intl.NumberFormat('it-IT', { maximumFractionDigits: 0 }).format(v); };
     if (ambigue.length) avv(ambigue.length + (ambigue.length === 1 ? ' riga ha' : ' righe hanno') + ' più numeri possibili sotto la stessa colonna: per non sbagliare sono state lasciate vuote (' +
       ambigue.slice(0, 4).join('; ') + (ambigue.length > 4 ? '; …' : '') + '). Inseriscile a mano.', 'rosso');
-    if (nonAllineate.length) avv(nonAllineate.length + (nonAllineate.length === 1 ? ' riga ha' : ' righe hanno') + ' importi non allineati alle colonne degli anni e ' + (nonAllineate.length === 1 ? 'è stata ignorata' : 'sono state ignorate') +
+    if (nonAllineate.length) avv(nonAllineate.length + (nonAllineate.length === 1 ? ' riga ha' : ' righe hanno') + ' importi non allineati alle colonne degli anni o solo in parte assegnabili e ' + (nonAllineate.length === 1 ? 'è stata ignorata' : 'sono state ignorate') +
       ' (' + nonAllineate.slice(0, 4).join('; ') + (nonAllineate.length > 4 ? '; …' : '') + '): inseriscile a mano.');
     var pagine = Object.keys(scartate);
     if (pagine.length) avv('Nelle pagine ' + pagine.slice(0, 8).join(', ') + (pagine.length > 8 ? ', …' : '') + ' ci sono ' + pagine.reduce(function (s, p) { return s + scartate[p]; }, 0) +

@@ -129,6 +129,23 @@ function voce(r, id) { return r.righe.filter(function (x) { return x.voce === id
   vero(damb && damb.valori[2024] === undefined && damb.valori[2023] === 240000, 'B1: due numeri indistinguibili sotto la stessa colonna → cella vuota');
   vero(amb.livelli.some(function (l, i) { return l === 'rosso' && /più numeri possibili/.test(amb.avvisi[i]); }), 'B1: la cella lasciata vuota è segnalata in rosso');
 
+  // R1: titolo con un solo anno ripetuto in cima a una pagina di continuazione, sopra la colonna 2023
+  var r1 = leggiEl([el(unisci([testata, riga(700, 'Rimanenze', '300.000', '280.000')]), 0),
+    el(unisci([[tok(760, 'Saldo al 31/12/2024', XB, 100)], riga(700, 'Servizi', '400.000', '380.000')]), 1)]);
+  vero(!voce(r1, 'servizi') && r1.anni.join() === '2023,2024', 'R1: un\'intestazione con un solo anno non crea una colonna unica che sposta i valori');
+  var r1b = leggiEl([el(unisci([[tok(760, 'Saldo al 31/12/2024', XB, 100)], riga(700, 'Servizi', '400.000', '380.000')]))]);
+  vero(r1b.anni.length === 0 && r1b.righe.length === 0, 'R1: nemmeno come prima intestazione del documento');
+  // R1: un importo non assegnabile nella zona delle colonne rende dubbia l'intera riga
+  var r1c = leggiEl([el(unisci([testata, [{ x: 60, y: 700, s: 'Servizi' }, tok(700, '400.000', XA), tok(700, '12.345', XA + 50), tok(700, '380.000', XB)]]))]);
+  vero(!voce(r1c, 'servizi') && r1c.avvisi.some(function (a) { return /solo in parte/.test(a); }), 'R1: riga con un importo fuori colonna scartata e segnalata, non importata a metà');
+  // R2: trattino di cella vuota e colonne strette
+  var stretta = [tok(730, '2024', XA), tok(730, '2023', XA + 52)];
+  var r2 = leggiEl([el(unisci([stretta, [{ x: 60, y: 700, s: 'Rimanenze' }, tok(700, '-', XA, 3), tok(700, '1.840.000', XA + 52, 49.5)]]))]);
+  var dr2 = voce(r2, 'rimanenze');
+  vero(dr2 && dr2.valori[2023] === 1840000 && dr2.valori[2024] === undefined, 'R2: il "-" di una cella vuota non diventa il meno dell\'importo accanto (letto: ' + (dr2 && dr2.valori[2023]) + ')');
+  var r2b = leggiEl([el(unisci([stretta, [{ x: 60, y: 700, s: 'Fondi per rischi e oneri' }, tok(700, '-', XA + 22, 3), tok(700, '1.500', XA + 52, 27.5)]]))]);
+  vero(voce(r2b, 'fondi_rischi') && voce(r2b, 'fondi_rischi').valori[2023] === -1500, 'R2: il meno vero di un importo resta un meno anche con colonne strette');
+
   // segni e migliaia staccati dal PDF
   function riga1(et, v) { return unisci([testata, [{ x: 60, y: 700, s: et }].concat(v)]); }
   var neg1 = leggiEl([el(riga1('Fondi per rischi e oneri', [tok(700, '(', XA - 31, 3), tok(700, '1.500', XA - 4, 27.5), tok(700, ')', XA, 3)]))]);
