@@ -162,12 +162,37 @@ function voce(r, id) { return r.righe.filter(function (x) { return x.voce === id
   vero(!voce(relaz, 'servizi') && voce(relaz, 'ricavi') && voce(relaz, 'ricavi').valori[2024] === 9000, 'sezioni: la relazione non è letta, il prospetto sì');
   vero(!voce(relaz, 'godimento') && relaz.avvisi.some(function (a) { return /fuori dai prospetti/.test(a); }), 'sezioni: dopo la nota integrativa nemmeno un titolo "ATTIVO" riapre la lettura');
   vero(leggiEl([el(unisci([[titolo(760, 'la nota integrativa.')], titolo(740, 'CONTO ECONOMICO'), testata, riga(700, 'Per servizi', '1.000', '2.000')]), 0)]).righe.length === 1, 'sezioni: una frase che nomina la nota integrativa non è un titolo');
-  // "Totale" da solo prende il titolo del blocco sopra
-  var tot = leggiEl([el(unisci([[titolo(760, 'STATO PATRIMONIALE ATTIVO')], testata, [titolo(700, 'I - Rimanenze')], riga(685, '1) Materie prime', '58.465.827', '53.344.229'), riga(670, 'Totale', '94.472.315', '88.082.842'),
-    [titolo(650, 'IV - Disponibilità liquide - -')], riga(635, 'Totale', '160.907.733', '185.462.427'), riga(620, 'Totale', '1', '2')]))]);
-  vero(voce(tot, 'rimanenze') && voce(tot, 'rimanenze').valori[2024] === 94472315, '"Totale" sotto "I - Rimanenze" = rimanenze');
-  vero(voce(tot, 'liquidita') && voce(tot, 'liquidita').valori[2024] === 160907733, 'i trattini di celle vuote non entrano nel titolo');
+  // "Totale" da solo prende il titolo del blocco sopra, ma solo se coincide con la somma di righe del blocco
+  var tot = leggiEl([el(unisci([[titolo(760, 'STATO PATRIMONIALE ATTIVO')], testata, [titolo(700, 'I - Rimanenze')], riga(685, '1) Materie prime', '58.465.827', '53.344.229'), riga(670, '2) Prodotti finiti', '36.006.488', '34.738.613'),
+    riga(655, 'Totale', '94.472.315', '88.082.842'), [titolo(640, 'IV - Disponibilità liquide')], riga(625, '1) Depositi', '160.825.638', '185.368.895'), riga(610, '3) Denaro', '82.095', '93.532'),
+    riga(595, 'Totale', '160.907.733', '185.462.427'), riga(580, 'Totale', '1', '2')]))]);
+  vero(voce(tot, 'rimanenze') && voce(tot, 'rimanenze').valori[2024] === 94472315, '"Totale" sotto "I - Rimanenze" = rimanenze (la somma torna)');
+  vero(voce(tot, 'liquidita') && voce(tot, 'liquidita').valori[2024] === 160907733, '"Totale" sotto "IV - Disponibilità liquide" = liquidità');
   vero(tot.righe.filter(function (x) { return x.voce === 'liquidita'; }).length === 1 && tot.righe.some(function (x) { return !x.voce && x.etichetta === 'Totale'; }), 'un secondo "Totale" di fila non eredita lo stesso titolo');
+  // T1: riga a zero con trattini non è un titolo; il "Totale" del blocco padre non diventa "debiti verso fornitori"
+  var t1 = leggiEl([el(unisci([[titolo(760, 'PASSIVO')], testata, [titolo(700, '7) Debiti verso fornitori'), tok(700, '-', XA, 3), tok(700, '-', XB, 3)], riga(685, '12) Debiti tributari', '500', '600'), riga(670, '14) Altri debiti', '700', '800'),
+    riga(655, 'Totale', '1.200', '1.400')]))]);
+  vero(!voce(t1, 'debiti_fornitori') && t1.righe.some(function (x) { return x.etichetta === 'Totale' && !x.voce; }), 'T1: il Totale dopo una riga a zero con trattini non eredita il titolo di quella riga');
+  // T2: totale di un blocco padre sotto un sottoblocco senza Totale → non torna con le righe sotto il titolo, resta senza voce
+  var t2a = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, [titolo(700, '10) Ammortamenti e svalutazioni')], riga(685, 'a) ammortamento immateriali', '100', '110'), riga(670, 'b) ammortamento materiali', '120', '130'),
+    riga(655, '11) Variazione rimanenze', '50', '60'), riga(640, 'Totale', '999', '888')]))]);
+  vero(!voce(t2a, 'ammortamenti') && t2a.avvisi.some(function (a) { return /non coincid/.test(a); }), 'T2: un Totale che non torna con la somma del blocco non è associato e lo dice');
+  var t2b = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, [titolo(700, '10) Ammortamenti e svalutazioni')], riga(685, 'a) ammortamento immateriali', '100', '110'), riga(670, 'b) ammortamento materiali', '120', '130'), riga(655, 'Totale', '220', '240')]))]);
+  vero(voce(t2b, 'ammortamenti') && voce(t2b, 'ammortamenti').valori[2024] === 220, 'T2: lo stesso Totale quando torna è associato ad ammortamenti');
+  var t2c = leggiEl([el(unisci([[titolo(760, 'STATO PATRIMONIALE ATTIVO')], testata, [titolo(700, 'II - Materiali')], riga(685, 'Terreni lordo', '300', '290'), riga(670, 'Fondo ammortamento', '-100', '-90'), riga(655, 'Terreni netti', '200', '200'),
+    riga(640, 'Totale', '200', '200')]))]);
+  vero(voce(t2c, 'imm_materiali') && voce(t2c, 'imm_materiali').valori[2024] === 200, 'il Totale somma dei soli netti (blocco con lordo e fondo) torna come sottoinsieme');
+  // D1: una voce che compare due volte con valori diversi non viene associata a nessuna riga
+  var d1 = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, riga(700, 'Per servizi', '400', '380'), riga(680, 'Per servizi', '9.999', '8.888')]))]);
+  vero(!voce(d1, 'servizi') && d1.livelli.some(function (l, i) { return l === 'rosso' && /compare 2 volte con valori diversi/.test(d1.avvisi[i]); }), 'D1: voce doppia con valori diversi: nessuna associata e avviso rosso');
+  var d1b = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, riga(700, 'Per servizi', '400', '380'), riga(680, 'Per servizi', '400', '380')]))]);
+  vero(voce(d1b, 'servizi') && voce(d1b, 'servizi').valori[2024] === 400, 'D1: voce ripetuta con gli stessi valori: si tiene');
+  // prospetto non trovato
+  var manca = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata, riga(700, 'Per servizi', '400', '380')]))]);
+  vero(manca.livelli.some(function (l, i) { return l === 'rosso' && /prospetto dell'attivo/.test(manca.avvisi[i]); }) && manca.livelli.some(function (l, i) { return l === 'rosso' && /prospetto del passivo/.test(manca.avvisi[i]); }), 'prospetto mancante: avviso rosso per attivo e passivo');
+  // U1: importi sopra la propria etichetta, con sopra il titolo di un blocco: non prendono il titolo
+  var u1 = leggiEl([el(unisci([[titolo(760, 'STATO PATRIMONIALE ATTIVO')], testata, [titolo(700, 'I - Rimanenze')], [titolo(696, '1)'), tok(696, '58.465.827', XA), tok(696, '53.344.229', XB)]]))]);
+  vero(!voce(u1, 'rimanenze') && u1.avvisi.some(function (a) { return /nessuna etichetta/.test(a); }), 'U1: gli importi senza etichetta non prendono il titolo del blocco e la perdita è segnalata');
   // etichetta a capo con l'importo nella riga di mezzo
   var capo = leggiEl([el(unisci([[titolo(760, 'CONTO ECONOMICO')], testata,
     [{ x: 130, y: 605, s: 'Variazioni delle rimanenze di prodotti in corso di lavorazione,' }, titolo(600.6, '2)'), tok(600.6, '1.368.818', XA), tok(600.6, '3.363.431', XB), { x: 130, y: 596.1, s: 'semilavorati e prodotti finiti' }]]))]);

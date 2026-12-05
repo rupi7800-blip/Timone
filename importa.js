@@ -120,7 +120,7 @@
       if (voce && opzioni && opzioni.consenti && !opzioni.consenti(voce, k - iTesta - 1, et)) voce = null;   // chi legge il file può escludere un'associazione fuori contesto
       if (voce && visti[voce]) { avvisi.push('La voce "' + M.VOCE[voce].nome + '" compare più volte: la riga "' + et + '" va verificata.'); voce = null; }
       if (voce) visti[voce] = true;
-      righe.push({ etichetta: et, voce: voce, valori: valori });
+      righe.push({ etichetta: et, voce: voce, valori: valori, riga: k - iTesta - 1 });
     }
     return { anni: colonne.map(function (c) { return c.anno; }), righe: righe, avvisi: avvisi };
   }
