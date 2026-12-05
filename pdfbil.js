@@ -6,7 +6,8 @@
    restano da assegnare a mano nell'anteprima.
    Principio: meglio perdere una riga che importare un numero sbagliato. Nel dubbio la cella resta vuota e
    l'utente ne è avvisato (colonne ambigue, pagine senza intestazione degli anni, totali che non quadrano).
-   Funziona solo con PDF che contengono testo; le scansioni (immagini) richiedono un OCR, non disponibile. */
+   Le scansioni (immagini) si leggono con un OCR (tesseract.js, caricato solo a richiesta): i numeri riconosciuti con poca
+   sicurezza vengono scartati, e il risultato va sempre confrontato col PDF. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./importa.js'), require('./motore.js'));
   else root.PdfBilancio = factory(root.Importa, root.Motore);
@@ -15,6 +16,8 @@
 
   var TOLL_RIGA = 3;            // punti di scarto in verticale per stare sulla stessa riga
   var MAX_PAGINE = 200;
+  var MAX_PAGINE_OCR = 60;      // l'OCR è lento (alcuni secondi a pagina): oltre questo limite si legge solo l'inizio
+  var CONF_MIN = 80;            // un numero letto dall'OCR con sicurezza inferiore si scarta: meglio una cella vuota di una cifra sbagliata
   var MAX_FRAMMENTI = 200000;   // oltre questo il PDF non è un bilancio: si rifiuta invece di bloccare la pagina
   var GAP_SEGNO = 6;            // punti: distanza massima tra una "(" staccata e il suo numero
   var GAP_MENO = 3.5;           // punti: distanza massima tra un "-" staccato e il suo numero (circa uno spazio)
@@ -348,8 +351,39 @@
     return r;
   }
 
+  /* parole dell'OCR (pixel, origine in alto a sinistra) -> frammenti come quelli di pdf.js (punti, origine in basso a sinistra) */
+  function daParoleOcr(parole, pagina, scala, altezzaPx) {
+    var el = [], scartati = 0;
+    (parole || []).forEach(function (w) {
+      var t = String(w.text || '').trim();
+      if (!t) return;
+      if (/\d/.test(t) && !(w.conf >= CONF_MIN)) { scartati++; return; }
+      el.push({ s: t, x: w.x0 / scala, y: (altezzaPx - w.y1) / scala, w: (w.x1 - w.x0) / scala, p: pagina });
+    });
+    return { elementi: el, scartati: scartati };
+  }
+
+  /* OCR pagina per pagina: ocr = { riconosci(canvas) -> Promise<[{text,x0,y0,x1,y1,conf}]>, avanzamento(i, n) } */
+  function ocrDocumento(doc, n, ocr) {
+    var el = [], scartati = 0, p = Promise.resolve();
+    for (var i = 1; i <= n; i++) (function (num) {
+      p = p.then(function () { if (ocr.avanzamento) ocr.avanzamento(num, n); return doc.getPage(num); }).then(function (pag) {
+        var v1 = pag.getViewport({ scale: 1 }), scala = Math.min(3, 4000 / Math.max(v1.width, v1.height));
+        var vp = pag.getViewport({ scale: scala }), cv = document.createElement('canvas');
+        cv.width = Math.ceil(vp.width); cv.height = Math.ceil(vp.height);
+        return pag.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise.then(function () { return ocr.riconosci(cv); }).then(function (parole) {
+          var r = daParoleOcr(parole, num, scala, cv.height);
+          el = el.concat(r.elementi); scartati += r.scartati;
+          cv.width = cv.height = 0; pag.cleanup();
+          if (el.length > MAX_FRAMMENTI) throw new Error('Il PDF contiene troppo testo per essere un bilancio: non lo leggo per non bloccare l\'app.');
+        });
+      });
+    })(i);
+    return p.then(function () { return { elementi: el, scartati: scartati }; });
+  }
+
   /* legge il testo di un PDF con pdf.js (libreria già importata) e ne restituisce i frammenti */
-  function estrai(pdfjs, byte) {
+  function estrai(pdfjs, byte, ocr) {
     var documento = null;
     function chiudi() { try { if (documento) documento.destroy(); } catch (e) { /* già chiuso */ } }
     return pdfjs.getDocument({ data: byte, isEvalSupported: false }).promise.catch(function (e) {
@@ -369,20 +403,31 @@
       })(i);
       return p.then(function () {
         var caratteri = el.reduce(function (s, e) { return s + e.s.trim().length; }, 0);
-        if (caratteri < 30) throw new Error('Il PDF non contiene testo selezionabile (probabile scansione): serve il riconoscimento OCR, non ancora disponibile. Scarica la versione con testo dal gestionale o dal Registro Imprese, oppure usa XBRL, Excel o CSV.');
-        return { elementi: el, pagine: doc.numPages, troncato: troncato };
+        if (caratteri < 30) {
+          if (!ocr) { var e = new Error('Il PDF non contiene testo selezionabile (probabile scansione): serve il riconoscimento OCR.'); e.scansione = true; e.pagine = doc.numPages; throw e; }
+          var nOcr = Math.min(doc.numPages, MAX_PAGINE_OCR);
+          return ocrDocumento(doc, nOcr, ocr).then(function (o) {
+            if (o.elementi.reduce(function (s, e) { return s + e.s.length; }, 0) < 30) throw new Error('L\'OCR non ha trovato testo leggibile: la scansione è troppo sfocata o storta. Usa la versione con testo, XBRL, Excel o CSV.');
+            return { elementi: o.elementi, pagine: doc.numPages, troncato: doc.numPages > nOcr, limite: nOcr, ocr: true, scartati: o.scartati };
+          });
+        }
+        return { elementi: el, pagine: doc.numPages, troncato: troncato, limite: MAX_PAGINE };
       });
     }).then(function (x) { chiudi(); return x; }, function (e) { chiudi(); throw e; });
   }
 
-  function leggi(pdfjs, byte) {
-    return estrai(pdfjs, byte).then(function (x) {
+  function leggi(pdfjs, byte, ocr) {
+    return estrai(pdfjs, byte, ocr).then(function (x) {
       var r = interpreta(x.elementi);
       r.pagine = x.pagine;
-      if (x.troncato) { r.avvisi.push('Il PDF ha ' + x.pagine + ' pagine: lette solo le prime ' + MAX_PAGINE + '.'); r.livelli.push(''); }
+      if (x.ocr) {
+        r.avvisi.unshift('Scansione letta con OCR: le cifre possono essere sbagliate. Confronta ogni importo con il PDF prima di confermare' + (x.scartati ? ' (' + x.scartati + ' numeri poco leggibili sono stati scartati)' : '') + '.');
+        r.livelli.unshift('rosso');
+      }
+      if (x.troncato) { r.avvisi.push('Il PDF ha ' + x.pagine + ' pagine: lette solo le prime ' + x.limite + '.'); r.livelli.push(''); }
       return r;
     });
   }
 
-  return { righeDa: righeDa, ricomponi: ricomponi, interpreta: interpreta, estrai: estrai, leggi: leggi, MAX_PAGINE: MAX_PAGINE };
+  return { righeDa: righeDa, ricomponi: ricomponi, interpreta: interpreta, estrai: estrai, leggi: leggi, daParoleOcr: daParoleOcr, MAX_PAGINE: MAX_PAGINE, MAX_PAGINE_OCR: MAX_PAGINE_OCR };
 });

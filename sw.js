@@ -14,5 +14,11 @@ self.addEventListener('activate', function (e) { e.waitUntil(self.clients.claim(
 self.addEventListener('fetch', function (e) {
   var u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.endsWith('versione.json')) return; // rete
-  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(function (r) { return r || fetch(e.request); }));
+  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then(function (r) {
+    if (r) return r;
+    return fetch(e.request).then(function (n) {   // l'OCR (circa 10 MB) si salva solo al primo uso, non all'installazione
+      if (n.ok && /\/vendor\/ocr\//.test(u.pathname)) { var c = n.clone(); caches.open(CACHE).then(function (ca) { ca.put(e.request, c); }); }
+      return n;
+    });
+  }));
 });
